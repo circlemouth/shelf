@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/fused/attention/rotg4.h>
 #include <shelf/kernels/fused/detail/rotg4_common.h>
 #include <shelf/kernels/optimized/attention/paged_attention.h>
@@ -324,7 +325,7 @@ void rotg4_split_wmma(
                 kf[e] = s.kv.k_tile[lo][d_base + hi * 4u + e];
                 kf[4u + e] = s.kv.k_tile[lo][d_base + hi * 4u + 8u + e];
             }
-            s_acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(
+            s_acc = ::shelf::gpu::wave32::wmma_f16(
                 q_frag[ks], kf, s_acc);
         }
 #pragma unroll
@@ -396,7 +397,7 @@ void rotg4_split_wmma(
                 vf[e] = s.kv.v_tile[hi * 4u + e][d_base + lo];
                 vf[4u + e] = s.kv.v_tile[hi * 4u + 8u + e][d_base + lo];
             }
-            o_acc[ns] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(
+            o_acc[ns] = ::shelf::gpu::wave32::wmma_f16(
                 pf, vf, o_acc[ns]);
         }
         __syncthreads();

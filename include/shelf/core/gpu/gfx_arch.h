@@ -16,6 +16,29 @@ inline bool is_rdna4_arch_name(const char* name) noexcept {
             std::strncmp(name, "gfx1201", length) == 0);
 }
 
+inline bool is_strix_halo_arch_name(const char* name) noexcept {
+    return name != nullptr && std::strcspn(name, ":") == 7u &&
+           std::strncmp(name, "gfx1151", 7u) == 0;
+}
+
+// 一般の推論カーネルだけを許可する。GPU-MCU や協調メガカーネルの
+// 判定には従来の RDNA4 条件を残し、CU 数を WGP 数とみなさない。
+inline bool supports_compute(const hipDeviceProp_t& prop) noexcept {
+#if defined(SHELF_STRIX_HALO)
+    return prop.warpSize == 32 && is_strix_halo_arch_name(prop.gcnArchName);
+#else
+    return is_rdna4_arch_name(prop.gcnArchName);
+#endif
+}
+
+inline constexpr const char* compute_target() noexcept {
+#if defined(SHELF_STRIX_HALO)
+    return "Strix Halo (gfx1151, wave32)";
+#else
+    return "RDNA4 (gfx1201 / experimental gfx1200)";
+#endif
+}
+
 inline bool is_rdna4(uint32_t device = 0) {
     hipDeviceProp_t p{};
     if (hipGetDeviceProperties(&p, static_cast<int>(device)) != hipSuccess) return false;

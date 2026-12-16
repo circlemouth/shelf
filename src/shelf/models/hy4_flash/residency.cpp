@@ -1,3 +1,4 @@
+#include <shelf/core/memory/arena_budget.h>
 #include <shelf/core/gpu/gfx_arch.h>
 #include <shelf/models/hy4_flash/residency.h>
 #include <shelf/models/hy4_flash/absorbed.h>
@@ -249,8 +250,8 @@ Status Residency::reserve() {
         }
         hipDeviceProp_t props{};
         check(hipGetDeviceProperties(&props, device));
-        if (!shelf::gpu::is_rdna4_arch_name(props.gcnArchName))
-            throw std::runtime_error("RDNA4 (gfx1201 / experimental gfx1200) GPU のみ指定してください");
+        if (!shelf::gpu::supports_compute(props))
+            throw std::runtime_error("このビルドに対応する GPU のみ指定してください");
         physical[r] = device;
     }
     std::array<size_t, 4> available{}, base_overhead{}, overhead{};
@@ -278,7 +279,11 @@ Status Residency::reserve() {
         check(hipSetDevice(physical[r]));
         size_t total = 0;
         check(hipMemGetInfo(&available[r], &total));
+#if defined(SHELF_STRIX_HALO)
+        available[r] = gpu::automatic_arena_bytes(available[r]);
+#else
         available[r] -= std::min(available[r], size_t(8) << 20);
+#endif
         const bool attention_rank = tp_size > 1 || r == 0;
         base_overhead[r] =
             (tp_size > 1 ? size_t(1) << 30 : (r == 0 ? size_t(2) << 30 : size_t(512) << 20)) + matrix_bytes;

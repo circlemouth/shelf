@@ -1,5 +1,6 @@
 #pragma once
 
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/projection.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/decode.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/unpack_fast.h>
@@ -133,7 +134,7 @@ group_body(const int8_t *__restrict__ codes, const float *__restrict__ scales,
             auto mma_tile = [&](uint32_t s, const int32x2_t b) {
 #pragma unroll
                 for (int mt = 0; mt < MT; ++mt) {
-                    acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[mt][s], true, b, acc[mt], false);
+                    acc[mt] = ::shelf::gpu::wave32::wmma_i8(afrag[mt][s], b, acc[mt]);
                 }
             };
             if constexpr (kFast5) {
@@ -318,7 +319,7 @@ group_body(const int8_t *__restrict__ codes, const float *__restrict__ scales,
 #pragma unroll
             for (int mt = 0; mt < MT; ++mt) {
                 const int32x2_t av = kPreloadActivations ? afrag[mt][s] : afrag_s[mt];
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, av, true, b, acc[mt], false);
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(av, b, acc[mt]);
             }
         }
 

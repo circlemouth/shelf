@@ -1,6 +1,7 @@
 #include "support/qwen4_config_fixture.h"
 #include "support/temp_dir.h"
 #include <shelf/core/memory/types.h>
+#include <shelf/runtime/gpu_mcu/mcu_policy.h>
 #include <shelf/inference/execution/selectors/paged_attention_selector.h>
 #include <shelf/inference/scheduling/scheduled_batch.h>
 #include <shelf/inference/state/gdn_state_pool.h>
@@ -724,8 +725,9 @@ void test_qwen4_35b_full_lowering_and_mtp() {
         check(!shelf::qwen4::qwen4_35b_megakernel_capable(config, i8_lm_head_weights),
               "Int8W32 lm_head explicit off");
         setenv(key, "1", 1);
-        check(shelf::qwen4::qwen4_35b_megakernel_capable(config, i8_lm_head_weights),
-              "Int8W32 lm_head opt-in");
+        check(shelf::qwen4::qwen4_35b_megakernel_capable(config, i8_lm_head_weights) ==
+                  shelf::runtime::gpu_mcu::kMcuImagesBuilt,
+              "Int8W32 lm_head opt-in requires a built MCU image");
         if (prior) setenv(key, saved.c_str(), 1);
         else unsetenv(key);
         if (prior_master) setenv(master_key, saved_master.c_str(), 1);

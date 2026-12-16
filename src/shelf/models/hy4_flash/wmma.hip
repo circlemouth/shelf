@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/fused/exl3/group_body.h>
 #include <shelf/models/hy4_flash/linear.h>
 #include <shelf/models/hy4_flash/moe_graph_plan.h>
@@ -764,8 +765,8 @@ __device__ __forceinline__ void prefill_expert_gemm_body(
                 for (uint32_t gi = 0u; gi < kBatch; ++gi) {
                     if (gb + gi >= active_groups)
                         break;
-                    acci[gb + gi] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                        true, a, true, b[gi], acci[gb + gi], false);
+                    acci[gb + gi] = ::shelf::gpu::wave32::wmma_i8(
+                        a, b[gi], acci[gb + gi]);
                 }
             }
             if constexpr (kRateX2 != 8u) {

@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/bf16.h>
 #include <shelf/kernels/fused/detail/bf16_exact_rows_device.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
@@ -102,7 +103,7 @@ __device__ __forceinline__ void gemm_bf16_wmma_ktiles(
             #pragma unroll
             for (uint32_t ot = 0; ot < kOutTiles; ++ot)
                 acc[ot * kRowTiles + rt] =
-                    __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(
+                    ::shelf::gpu::wave32::wmma_bf16(
                         a[ot], b, acc[ot * kRowTiles + rt]);
         }
     }
@@ -270,7 +271,7 @@ __device__ __forceinline__ void bf16_splitk_wmma_body(
         }
         const short8_t a = assemble_short8(a0, a1);
         const short8_t b = assemble_short8(b0, b1);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_bf16(a, b, acc);
     }
 
     __shared__ float red[kSplitWarps][8][32];
@@ -382,6 +383,23 @@ __global__ void __launch_bounds__(32u * kWaves) gemm_bf16_wmma_smallm_kernel(
         const uint32_t c_end = (chunks * (part + 1u)) / kParts;
         for (uint32_t c = c_begin; c < c_end; ++c) {
             const uint32_t ks = c * kChunk;
+#if defined(__gfx1151__)
+            // Stream one K step at a time rather than staging all four.
+            #pragma unroll
+            for (uint32_t j = 0; j < 4u; ++j) {
+                #pragma unroll
+                for (uint32_t mt = 0; mt < kRowTiles; ++mt) {
+                    const auto x = *reinterpret_cast<const uint4_t*>(xrow[mt] + ks + j * 16u);
+                    const short8_t b = __builtin_bit_cast(short8_t, x);
+                    #pragma unroll
+                    for (uint32_t ot = 0; ot < kOutTiles; ++ot) {
+                        const auto w = *reinterpret_cast<const uint4_t*>(wrow[ot] + ks + j * 16u);
+                        acc[ot][mt] = ::shelf::gpu::wave32::wmma_bf16(
+                            __builtin_bit_cast(short8_t, w), b, acc[ot][mt]);
+                    }
+                }
+            }
+#else
             uint4_t w[kOutTiles][4];
             uint4_t x[kRowTiles][4];
             #pragma unroll
@@ -403,10 +421,11 @@ __global__ void __launch_bounds__(32u * kWaves) gemm_bf16_wmma_smallm_kernel(
                     const short8_t b = __builtin_bit_cast(short8_t, x[mt][j]);
                     #pragma unroll
                     for (uint32_t ot = 0; ot < kOutTiles; ++ot)
-                        acc[ot][mt] = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(
+                        acc[ot][mt] = ::shelf::gpu::wave32::wmma_bf16(
                             __builtin_bit_cast(short8_t, w[ot][j]), b, acc[ot][mt]);
                 }
             }
+#endif
         }
 
         #pragma unroll

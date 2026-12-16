@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/lm_head_int8.h>
 
 #include <shelf/kernels/optimized/detail/device_arch.h>
@@ -60,7 +61,7 @@ __device__ __forceinline__ int8_t int8_code(float v) {
     return static_cast<int8_t>(static_cast<int32_t>(clamped));
 }
 
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
 __device__ __forceinline__ uint32_t pack_i8x4(
     float v0, float v1, float v2, float v3, float inv) {
     return static_cast<uint32_t>(static_cast<uint8_t>(int8_code(v0 * inv))) |
@@ -276,9 +277,9 @@ __global__ __launch_bounds__(kWmmaThreads) void lm_head_int8_w32_wmma_kernel(
                 const f16x8_t a1 =
                     *reinterpret_cast<const f16x8_t*>(stage + lane16 * kWmmaPitch + base + 16u);
                 const f32x8_t zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-                f32x8_t step = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(
+                f32x8_t step = ::shelf::gpu::wave32::wmma_f16(
                     a0, w32_codes_to_f16x8(uint2{raw[u].x, raw[u].y}), zero);
-                step = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(
+                step = ::shelf::gpu::wave32::wmma_f16(
                     a1, w32_codes_to_f16x8(uint2{raw[u].z, raw[u].w}), step);
                 const float s = scale[group + u];
 #pragma unroll
@@ -537,7 +538,7 @@ __global__ __launch_bounds__((kTileM / 16u) * 4u * 32u, 2) void linear_int8_w32_
     const uint8_t* __restrict__ weight_codes, const fp16_t* __restrict__ weight_scales,
     void* __restrict__ output, uint32_t output_row_stride,
     uint32_t rows, uint32_t out_features, uint32_t k) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kTileK = 64u;
     constexpr uint32_t kPitch = 72u;
     constexpr uint32_t kGroups = 2u;
@@ -707,10 +708,10 @@ __global__ __launch_bounds__((kTileM / 16u) * 4u * 32u, 2) void linear_int8_w32_
                 const i32x2_t bf0{static_cast<int32_t>(bv0.x), static_cast<int32_t>(bv0.y)};
                 const i32x2_t bf1{static_cast<int32_t>(bv1.x), static_cast<int32_t>(bv1.y)};
                 i32x8_t step{0, 0, 0, 0, 0, 0, 0, 0};
-                step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, af0, true, bf0, step, false);
-                step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, af1, true, bf1, step, false);
+                step = ::shelf::gpu::wave32::wmma_i8(
+                    af0, bf0, step);
+                step = ::shelf::gpu::wave32::wmma_i8(
+                    af1, bf1, step);
                 const float ws = sWS[b_row * kGroups + g];
                 #pragma unroll
                 for (uint32_t j = 0u; j < 8u; ++j) {
@@ -759,7 +760,7 @@ __global__ __launch_bounds__(kWarpsM * kWarpsN * 32u, 2) void linear_int8_w32_w8
     uint32_t rows, uint32_t out_features, uint32_t k,
     float* __restrict__ out_scales = nullptr, uint32_t out_scales_row_stride = 0u,
     float silu_scale_in = 1.0f) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kThreads = kWarpsM * kWarpsN * 32u;
     constexpr uint32_t kWM = kTileM / (kWarpsM * 16u);
     constexpr uint32_t kWN = kTileN / (kWarpsN * 16u);
@@ -923,10 +924,10 @@ __global__ __launch_bounds__(kWarpsM * kWarpsN * 32u, 2) void linear_int8_w32_w8
                 #pragma unroll
                 for (uint32_t mt = 0u; mt < kWM; ++mt) {
                     i32x8_t step{0, 0, 0, 0, 0, 0, 0, 0};
-                    step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                        true, af0[mt], true, bf0, step, false);
-                    step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                        true, af1[mt], true, bf1, step, false);
+                    step = ::shelf::gpu::wave32::wmma_i8(
+                        af0[mt], bf0, step);
+                    step = ::shelf::gpu::wave32::wmma_i8(
+                        af1[mt], bf1, step);
                     #pragma unroll
                     for (uint32_t j = 0u; j < 8u; ++j) {
                         acc[mt][nt][j] = __builtin_fmaf(
@@ -1021,7 +1022,7 @@ __global__ __launch_bounds__(256) void quant_bf16_to_int8_g32_kernel(
     uint8_t* __restrict__ dst_codes, uint32_t dst_codes_row_stride,
     float* __restrict__ dst_scales, uint32_t dst_scales_row_stride,
     float scale_in, uint32_t rows, uint32_t k) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     const uint32_t groups_per_row = k >> 5u;
     const uint32_t g_idx = blockIdx.x * 64u + (threadIdx.x >> 2u);
     if (g_idx >= rows * groups_per_row) return;
@@ -1085,7 +1086,7 @@ __global__ __launch_bounds__(64u, 4) void linear_int8_w32_w8a8_pq_splitk_kernel(
     const uint8_t* __restrict__ weight_codes, const fp16_t* __restrict__ weight_scales,
     float* __restrict__ partial, uint32_t rows, uint32_t out_features, uint32_t k,
     uint32_t splits) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kTileM = 16u;
     constexpr uint32_t kTileN = 32u;
     constexpr uint32_t kTileK = 64u;
@@ -1206,10 +1207,10 @@ __global__ __launch_bounds__(64u, 4) void linear_int8_w32_w8a8_pq_splitk_kernel(
                 const i32x2_t bf0{static_cast<int32_t>(bv0.x), static_cast<int32_t>(bv0.y)};
                 const i32x2_t bf1{static_cast<int32_t>(bv1.x), static_cast<int32_t>(bv1.y)};
                 i32x8_t step{0, 0, 0, 0, 0, 0, 0, 0};
-                step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, af0, true, bf0, step, false);
-                step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, af1, true, bf1, step, false);
+                step = ::shelf::gpu::wave32::wmma_i8(
+                    af0, bf0, step);
+                step = ::shelf::gpu::wave32::wmma_i8(
+                    af1, bf1, step);
                 const float ws = sWS[b_row * kGroups + g];
                 #pragma unroll
                 for (uint32_t j = 0u; j < 8u; ++j) {
@@ -1356,7 +1357,7 @@ hipError_t launch_linear_int8_w32_w8a8_prequant_silu_quant(
         dst_codes_row_stride < out_features || dst_scales_row_stride < (out_features >> 5u)) {
         return hipErrorInvalidValue;
     }
-    if (!detail::device_supports_gfx12_wmma() || rows <= 512u ||
+    if (!detail::device_supports_shelf_wmma() || rows <= 512u ||
         (reinterpret_cast<uintptr_t>(act_codes) & 15u) != 0u || (act_codes_row_stride & 15u) != 0u ||
         (reinterpret_cast<uintptr_t>(dst_codes) & 7u) != 0u || (dst_codes_row_stride & 7u) != 0u) {
         return hipErrorNotSupported;
@@ -1435,7 +1436,7 @@ hipError_t launch_linear_int8_w32(
         return hipErrorInvalidValue;
     if (output_dtype == Int8W32GemmOutputDType::BF16) {
         const bool w8a8_ok =
-            prefill_w8a8 && rows > kMaxRows && detail::device_supports_gfx12_wmma() &&
+            prefill_w8a8 && rows > kMaxRows && detail::device_supports_shelf_wmma() &&
             (reinterpret_cast<uintptr_t>(hidden) & 7u) == 0u &&
             (hidden_row_stride & 3u) == 0u &&
             (reinterpret_cast<uintptr_t>(weight_codes) & 15u) == 0u;
@@ -1474,7 +1475,7 @@ hipError_t launch_linear_int8_w32_w8a8_prequant(
         (reinterpret_cast<uintptr_t>(weight_codes) & 15u) != 0u) {
         return hipErrorInvalidValue;
     }
-    if (!detail::device_supports_gfx12_wmma()) return hipErrorNotSupported;
+    if (!detail::device_supports_shelf_wmma()) return hipErrorNotSupported;
     if (output_dtype == Int8W32GemmOutputDType::BF16) {
         return dispatch_linear_int8_w32_w8a8<true, true>(
             act_codes, act_codes_row_stride, act_scales, act_scales_row_stride,

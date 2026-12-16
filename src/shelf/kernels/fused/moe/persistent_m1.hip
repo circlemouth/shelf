@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/fused/moe/persistent_m1.h>
 #include <shelf/kernels/fused/moe/router.h>
 #include <shelf/kernels/optimized/linear/config.h>
@@ -420,7 +421,7 @@ __device__ void gemm_exl3_k2048_n128(
             a[1] = static_cast<int32_t>((biased[4] | (biased[5] << 8u) |
                                         (biased[6] << 16u) | (biased[7] << 24u)) ^
                                        0x80808080u);
-            acci = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, a, true, b, acci, false);
+            acci = ::shelf::gpu::wave32::wmma_i8(a, b, acci);
             if ((ks & 7u) == 7u) {
                 const float row_scale = s.xs[ks >> 3u];
 #pragma unroll
@@ -544,7 +545,7 @@ __device__ void gemm_exl3_swiglu_k512_n128(
             a[1] = static_cast<int32_t>((biased[4] | (biased[5] << 8u) |
                                         (biased[6] << 16u) | (biased[7] << 24u)) ^
                                        0x80808080u);
-            acci = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, a, true, b, acci, false);
+            acci = ::shelf::gpu::wave32::wmma_i8(a, b, acci);
             if ((ks & 7u) == 7u) {
                 const float row_scale = s.xs[ks >> 3u];
 #pragma unroll
@@ -1125,7 +1126,7 @@ __device__ void gemm_exl3_k2560_n128(
             a[1] = static_cast<int32_t>((biased[4] | (biased[5] << 8u) |
                                         (biased[6] << 16u) | (biased[7] << 24u)) ^
                                        0x80808080u);
-            acci = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, a, true, b, acci, false);
+            acci = ::shelf::gpu::wave32::wmma_i8(a, b, acci);
             if ((ks & 7u) == 7u) {
                 const float row_scale = s.xs[ks >> 3u];
 #pragma unroll
@@ -1246,7 +1247,7 @@ __device__ void gemm_exl3_swiglu_k640_n128(
             a[1] = static_cast<int32_t>((biased[4] | (biased[5] << 8u) |
                                         (biased[6] << 16u) | (biased[7] << 24u)) ^
                                        0x80808080u);
-            acci = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, a, true, b, acci, false);
+            acci = ::shelf::gpu::wave32::wmma_i8(a, b, acci);
             if ((ks & 7u) == 7u) {
                 const float row_scale = s.xs[ks >> 3u];
 #pragma unroll

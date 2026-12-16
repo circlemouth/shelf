@@ -2,6 +2,8 @@
 
 **日本語** | [English](README.en.md)
 
+> **Strix Halo（Radeon 8060S / `gfx1151`）**: この移植版では RDNA4 とは別にビルドできます。[ビルド手順・制約・検証範囲](docs/user/strix-halo.md)を参照してください。RDNA4 のベンチマーク値は Strix Halo の実測値ではありません。
+
 AMD RDNA4（Radeon AI PRO R9700 / `gfx1201`、および実験的・実機未検証対応として Radeon RX 9060 XT / `gfx1200`）向けにゼロから設計した、最小依存・実用重視の軽量 LLM 推論エンジンです。
 
 - **RDNA4 向けの推論** — 独自の `EXL3-INT8`（`mul24`）形式でトレリスから INT8 格子へ直接復号します。専用の WMMA カーネルと永続メガカーネルで、単一要求の生成から 16 並列の処理、長文のプリフィルまで対応します。

@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/gdn/recurrence.h>
 #include <shelf/kernels/optimized/detail/device_arch.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
@@ -117,7 +118,7 @@ __device__ __forceinline__ float bf2f(const bf16_t* p) {
 }
 
 __device__ __forceinline__ f8 wmma(h8 a, h8 b, f8 c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_f16(a, b, c);
 }
 
 __device__ __forceinline__ h8 frag(const _Float16* row, uint32_t kk, uint32_t hi) {
@@ -1359,7 +1360,7 @@ hipError_t launch_gdn_recurrence_prefill_chunked(const GdnRecurrenceArgs& a,
                                                  bool& launched) {
     launched = false;
     namespace p = gdn_prefill_impl;
-    if (!detail::device_supports_gfx12_wmma()) return hipSuccess;
+    if (!detail::device_supports_shelf_wmma()) return hipSuccess;
     static const bool enabled = [] {
         const char* e = std::getenv("SHELF_GDN_PREFILL_CHUNKED");
         return e == nullptr || e[0] == '\0' || e[0] != '0';

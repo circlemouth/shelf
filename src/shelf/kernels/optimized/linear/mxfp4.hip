@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/mxfp4.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
 #include <shelf/quantization/mxfp4/mxfp4_native.h>
@@ -206,13 +207,13 @@ __global__ void __launch_bounds__(kThreadsPerBlock) gemm_mxfp4_w4a8_wmma_kernel(
                     int32x2_t a1 = *reinterpret_cast<const int32x2_t*>(ap + 8u);
                     if constexpr (kFold) {
                         float8_t c = acc[t];
-                        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, w0, c);
-                        acc[t] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, w1, c);
+                        c = ::shelf::gpu::wave32::wmma_fp8(a0, w0, c);
+                        acc[t] = ::shelf::gpu::wave32::wmma_fp8(a1, w1, c);
                         continue;
                     }
                     float8_t c = float8_t MXFP4_ZERO8;
-                    c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, w0, c);
-                    c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, w1, c);
+                    c = ::shelf::gpu::wave32::wmma_fp8(a0, w0, c);
+                    c = ::shelf::gpu::wave32::wmma_fp8(a1, w1, c);
                     #pragma unroll
                     for (int j = 0; j < 8; ++j)
                         acc[t][j] = __builtin_fmaf(c[j], ws, acc[t][j]);
@@ -224,7 +225,12 @@ __global__ void __launch_bounds__(kThreadsPerBlock) gemm_mxfp4_w4a8_wmma_kernel(
     // which widens the live set. MB 2/4 then walk one K group at a time so the
     // row tiles stay inside the register budget; MB 1 has a single accumulator
     // and keeps the wider unroll.
+#if defined(__gfx1151__)
+    // Expanding FP8 to F16 also widens the single-accumulator path.
+    constexpr int kUnroll = 1;
+#else
     constexpr int kUnroll = kFold ? ((MB >= 4) ? 2 : 4) : (MB >= 2 ? 1 : 4);
+#endif
     if (full_tile)
         run_k_loop.template operator()<false, kUnroll>();
     else
@@ -355,13 +361,13 @@ __global__ void __launch_bounds__(kThreadsPerBlock * kSplit) gemm_mxfp4_w4a8_spl
                 }
                 if constexpr (kFold) {
                     float8_t c = acc[t];
-                    c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, w0, c);
-                    acc[t] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, w1, c);
+                    c = ::shelf::gpu::wave32::wmma_fp8(a0, w0, c);
+                    acc[t] = ::shelf::gpu::wave32::wmma_fp8(a1, w1, c);
                     continue;
                 }
                 float8_t c = float8_t MXFP4_ZERO8;
-                c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, w0, c);
-                c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, w1, c);
+                c = ::shelf::gpu::wave32::wmma_fp8(a0, w0, c);
+                c = ::shelf::gpu::wave32::wmma_fp8(a1, w1, c);
                 #pragma unroll
                 for (int j = 0; j < 8; ++j)
                     acc[t][j] = __builtin_fmaf(c[j], ws, acc[t][j]);
@@ -486,7 +492,11 @@ __global__ __launch_bounds__(kGemvThreads) void gemv_mxfp4_w4a8_kernel(
     const uint32_t ag_stop = (ng * (warp + 1u)) / kGemvWarps;
 
     for (uint32_t ag = ag_start; ag < ag_stop; ++ag) {
+#if defined(__gfx1151__)
+        #pragma unroll 1
+#else
         #pragma unroll
+#endif
         for (uint32_t u = 0u; u < 4u; ++u) {
             const uint32_t ib = ag * 4u + u;
             uint32_t t0 = kFoldMag[0][0];
@@ -515,21 +525,21 @@ __global__ __launch_bounds__(kGemvThreads) void gemv_mxfp4_w4a8_kernel(
                 const uint4 b = *reinterpret_cast<const uint4*>(ap + kGemvSecondHalfBytes);
                 float p0 = 0.0f;
                 float p1 = 0.0f;
-                p0 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p0 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e0[0]), a.x, p0);
-                p1 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p1 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e1[0]), a.y, p1);
-                p0 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p0 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e2[0]), b.x, p0);
-                p1 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p1 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e3[0]), b.y, p1);
-                p0 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p0 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e0[1]), a.z, p0);
-                p1 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p1 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e1[1]), a.w, p1);
-                p0 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p0 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e2[1]), b.z, p0);
-                p1 = __builtin_amdgcn_dot4_f32_fp8_fp8(
+                p1 = ::shelf::gpu::wave32::dot_fp8(
                     static_cast<uint32_t>(e3[1]), b.w, p1);
                 if constexpr (kFold)
                     acc[t] += p0 + p1;
@@ -730,14 +740,14 @@ __global__ void __launch_bounds__(k2dThreads) gemm_mxfp4_w4a8_prefill_2d_kernel(
                 for (uint32_t nt = 0; nt < kNtPerWave; ++nt) {
                     if constexpr (kFold) {
                         float8_t c = acc[t][nt];
-                        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, wf0[nt], c);
+                        c = ::shelf::gpu::wave32::wmma_fp8(a0, wf0[nt], c);
                         acc[t][nt] =
-                            __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, wf1[nt], c);
+                            ::shelf::gpu::wave32::wmma_fp8(a1, wf1[nt], c);
                         continue;
                     }
                     float8_t c = float8_t MXFP4_ZERO8;
-                    c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, wf0[nt], c);
-                    c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, wf1[nt], c);
+                    c = ::shelf::gpu::wave32::wmma_fp8(a0, wf0[nt], c);
+                    c = ::shelf::gpu::wave32::wmma_fp8(a1, wf1[nt], c);
                     #pragma unroll
                     for (int j = 0; j < 8; ++j)
                         acc[t][nt][j] = __builtin_fmaf(c[j], wsv[nt], acc[t][nt][j]);
@@ -882,12 +892,12 @@ __global__ void __launch_bounds__(kThreadsPerBlock) gemm_mxfp4_w4a8_grouped_kern
             const int32x2_t a0 = *reinterpret_cast<const int32x2_t*>(ap);
             const int32x2_t a1 = *reinterpret_cast<const int32x2_t*>(ap + 8u);
             if constexpr (kFold) {
-                acc = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, w0, acc);
-                acc = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, w1, acc);
+                acc = ::shelf::gpu::wave32::wmma_fp8(a0, w0, acc);
+                acc = ::shelf::gpu::wave32::wmma_fp8(a1, w1, acc);
             } else {
                 float8_t c = float8_t MXFP4_ZERO8;
-                c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, w0, c);
-                c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, w1, c);
+                c = ::shelf::gpu::wave32::wmma_fp8(a0, w0, c);
+                c = ::shelf::gpu::wave32::wmma_fp8(a1, w1, c);
                 #pragma unroll
                 for (int j = 0; j < 8; ++j)
                     acc[j] = __builtin_fmaf(c[j], ws, acc[j]);

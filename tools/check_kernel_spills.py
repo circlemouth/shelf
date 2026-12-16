@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RDNA4 (gfx1201 / gfx1200) kernel ISA リソース契約のチェック。
+"""RDNA4 (gfx1201 / gfx1200) / Strix Halo (gfx1151) kernel ISA リソース契約のチェック。
 
 build ディレクトリの compile_commands.json から実際の Release object (.hip.o) と
 ビルド情報を取得し、全製品 .hip.o と埋め込み用 GPU-MCU HSACO の対象 code object (および必要に応じた
@@ -22,6 +22,15 @@ try:
     import yaml
 except ImportError:
     yaml = None
+
+# Architecture-specific dispatchers deliberately excluded from the APU build.
+RDNA4_ONLY_GRIDS = {
+    "src/shelf/kernels/fused/plamo3/megakernel.hip",
+    "src/shelf/kernels/fused/qwen4_35b/megakernel.hip",
+    "src/shelf/kernels/fused/qwen4_35b/verify_megakernel.hip",
+    "src/shelf/kernels/fused/qwen4_flashnext/megakernel.hip",
+    "src/shelf/kernels/fused/qwen4_flashnext/verify_megakernel.hip",
+}
 
 KERNELS = {
     "src/shelf/runtime/gdn_checkpoint.hip": "gdn_checkpoint_kernel",
@@ -312,6 +321,20 @@ def detect_target_archs(build_dir, compile_db, explicit_arch=None):
     return found or ["gfx1201"]
 
 
+def validate_strix_code_object(notes, rows):
+    """Validate the actual code object, not just the requested bundle name."""
+    targets = re.findall(r"(?m)^amdhsa\.target:\s*(\S+)", notes)
+    if len(targets) != 1 or not re.search(r"-gfx1151(?::[\w:+-]+)?$", targets[0]):
+        return f"unexpected amdhsa.target: {targets!r} (expected gfx1151)"
+    waves = re.findall(r"(?m)^\s*\.wavefront_size:\s*(\d+)\s*$", notes)
+    if len(waves) != len(rows) or set(waves) != {"32"}:
+        return f"wave32 required for every gfx1151 kernel ({len(rows)}): {waves}"
+    for row in rows:
+        if row["lds"] > 64 * 1024:
+            return f"{row['short']}: static LDS > 64 KiB ({row['lds']})"
+    return None
+
+
 def inspect_object(obj_path, entry, tools, target_archs):
     src_path = entry["file"]
     if not obj_path.is_file():
@@ -378,6 +401,10 @@ def inspect_object(obj_path, entry, tools, target_archs):
             rows, err = parse_amdhsa_notes(r3.stdout, tools.get("cxxfilt"))
             if rows is None:
                 return None, f"{obj_path} ({arch}): {err}"
+            if arch == "gfx1151":
+                reason = validate_strix_code_object(r3.stdout, rows)
+                if reason:
+                    return None, f"{obj_path}: {reason}"
             all_rows.extend(rows)
 
     return all_rows, None
@@ -469,7 +496,7 @@ def main():
         return 1
     compile_db = json.loads(db_path.read_text())
     target_archs = detect_target_archs(build_dir, compile_db, args.arch)
-    if any(arch not in ("gfx1200", "gfx1201") for arch in target_archs):
+    if target_archs != ["gfx1151"] and any(arch not in ("gfx1200", "gfx1201") for arch in target_archs):
         ap.error(f"未対応の HIP アーキテクチャ: {target_archs}")
 
     compiler_hint = resolve_compiler_hint(compile_db)
@@ -503,7 +530,13 @@ def main():
         covered_sources.add(infer_repo_relative(src_path))
         obj_jobs.append((infer_repo_relative(src_path), obj_path, entry))
 
-    for req_src in sorted(KERNELS):
+    required_kernels = KERNELS
+    if target_archs == ["gfx1151"]:
+        for source in sorted(covered_sources.intersection(RDNA4_ONLY_GRIDS)):
+            failures.append(f"{source}: gfx1151 に RDNA4 専用の協調グリッドがあります")
+        required_kernels = {s: p for s, p in KERNELS.items() if s not in RDNA4_ONLY_GRIDS}
+
+    for req_src in sorted(required_kernels):
         if req_src not in covered_sources:
             failures.append(f"{req_src}: compile_commands.json にエントリが無い")
 
@@ -529,9 +562,17 @@ def main():
             rows_by_source[rel_src] = rows
 
     manifest = build_dir / "gpu_mcu_images.txt"
+    if target_archs == ["gfx1151"]:
+        if not manifest.is_file():
+            failures.append("gfx1151: GPU-MCU manifest がありません")
+        if any(build_dir.glob("gpu_mcu_*.hsaco")):
+            failures.append("gfx1151: 古い GPU-MCU HSACO が残っています。ビルドディレクトリを分けてください")
     if manifest.is_file():
         images = manifest.read_text().splitlines()
-        if not images:
+        if target_archs == ["gfx1151"]:
+            if images:
+                failures.append("gfx1151 に GPU-MCU HSACO が含まれています")
+        elif not images:
             failures.append("GPU-MCU の HSACO 一覧が空です")
         for image in images:
             path = Path(image)
@@ -545,7 +586,7 @@ def main():
                 continue
             rows_by_source[path.name] = rows
 
-    for rel_src, prefix in KERNELS.items():
+    for rel_src, prefix in required_kernels.items():
         if rel_src not in rows_by_source:
             continue
         matched = [r for r in rows_by_source[rel_src] if prefix in r["name"]]
@@ -574,8 +615,8 @@ def main():
                 failures.append(f"{rel_src}: {row['short']} が契約超過 {bad}")
 
     if args.keep_asm:
-        print(f"--- -S assembly check ({len(KERNELS)} TUs) ---")
-        for source, prefix in KERNELS.items():
+        print(f"--- -S assembly check ({len(required_kernels)} TUs) ---")
+        for source, prefix in required_kernels.items():
             command = build_command(compile_db, source, build_dir)
             if command is None:
                 failures.append(f"-S {source}: compile_commands.json にエントリが無い")
@@ -614,6 +655,13 @@ def main():
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
         return 1
+    if target_archs == ["gfx1151"]:
+        rows = [r for group in rows_by_source.values() for r in group]
+        if not rows:
+            print("FAIL: no gfx1151 kernels", file=sys.stderr)
+            return 1
+        print(f"gfx1151 wave32: max VGPR={max(r['vgpr'] for r in rows)}, "
+              f"max static LDS={max(r['lds'] for r in rows)} bytes, MCU images=0")
     print(
         f"kernel spill / private segment contract: OK "
         f"(archs={','.join(target_archs)}, objects={total_objects}, "

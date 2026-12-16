@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
 #include <shelf/kernels/optimized/linear/exl3_mul24.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/decode.h>
@@ -141,8 +142,8 @@ __global__ void __launch_bounds__(kThreads) exl3_mul24_prefill_super64_kernel(
                     pa + (wm * (kTilesM * 16u) + mt * 16u + row) * kStride + ks * 16u + half * 8u);
                 #pragma unroll
                 for (uint32_t nt = 0; nt < kTilesN; ++nt)
-                    acc[mt][nt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                        true, af, true, w[nt][ks], acc[mt][nt], false);
+                    acc[mt][nt] = ::shelf::gpu::wave32::wmma_i8(
+                        af, w[nt][ks], acc[mt][nt]);
             }
             if (ks == 1u) load_w_half(sn, 0u);
             if (ks + 1u == kSteps) load_w_half(sn, 1u);
@@ -464,7 +465,7 @@ __global__ void __launch_bounds__(kThreads) exl3_mul24_prefill_super64_gemmd_ker
                     pa + (wm * 64u + mt * 16u + row) * kStride + ks * 16u + half * 8u);
                 #pragma unroll
                 for (uint32_t nt = 0; nt < kTilesN; ++nt)
-                    acc[mt][nt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, af, true, w[nt][ks], acc[mt][nt], false);
+                    acc[mt][nt] = ::shelf::gpu::wave32::wmma_i8(af, w[nt][ks], acc[mt][nt]);
             }
             if (ks == 1u) load_w_half(sn, 0u);
             if (ks + 1u == kSteps) load_w_half(sn, 1u);
@@ -539,12 +540,17 @@ __device__ __forceinline__ i2v frag_lds(const uint8_t* __restrict__ lds, uint32_
     return i2v{ (int)v.x, (int)v.y };
 }
 __device__ __forceinline__ f8v mma8(i2v a, i2v b, f8v c) {
-    return __builtin_bit_cast(f8v, __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-        true, a, true, b, __builtin_bit_cast(i8v, c), false));
+    return __builtin_bit_cast(f8v, ::shelf::gpu::wave32::wmma_i8(
+        a, b, __builtin_bit_cast(i8v, c)));
 }
 
 template <int WPE, int GROUP_M, uint32_t RB_FLUSH, uint32_t RateX2, bool PeerOut = false>
+#if defined(__gfx1151__)
+// Full-K replication needs more registers than the half-K gfx12 fragments.
+__global__ void __launch_bounds__(256) __attribute__((amdgpu_waves_per_eu(5)))
+#else
 __global__ void __launch_bounds__(256) __attribute__((amdgpu_waves_per_eu(WPE, WPE)))
+#endif
 exl3_mul24_prefill_8a8_rb32_gemmd_kernel(
     const uint8_t* __restrict__ A, const float* __restrict__ Sa,
     uint32_t a_stride, uint32_t sa_stride_f,

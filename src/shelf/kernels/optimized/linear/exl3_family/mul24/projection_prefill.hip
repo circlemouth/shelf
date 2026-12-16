@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <cstdint>
 #include <hip/hip_runtime.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/decode.h>
@@ -157,10 +158,10 @@ __device__ __forceinline__ void body(Args a, uint32_t mb, uint32_t nb) {
                 const uint32_t r = mt * 16u + col, sw = (r & 7u) * 16u;
                 const I4 x = *reinterpret_cast<const I4 *>(current + r * 128u +
                                                            ((p * 32u + half * 16u) ^ sw));
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, I2{x[0], x[1]}, true, I2{b[0], b[1]}, acc[mt], false);
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, I2{x[2], x[3]}, true, I2{b[2], b[3]}, acc[mt], false);
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(
+                    I2{x[0], x[1]}, I2{b[0], b[1]}, acc[mt]);
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(
+                    I2{x[2], x[3]}, I2{b[2], b[3]}, acc[mt]);
             }
         }
 #pragma unroll

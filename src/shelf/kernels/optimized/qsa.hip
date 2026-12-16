@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/qsa.h>
 #include <shelf/kernels/fused/detail/qsa_common.h>
 #if defined(SHELF_GPU_MCU_HSACO)
@@ -292,7 +293,7 @@ __global__ __launch_bounds__(kQsaThreads) void qsa_select_batch_kernel(
     }
 }
 
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
 
 using qsa_wbf8_t = short __attribute__((ext_vector_type(8)));
 using qsa_wh8_t = _Float16 __attribute__((ext_vector_type(8)));
@@ -307,12 +308,12 @@ __device__ __forceinline__ qsa_wbf8_t qsa_pack_frag(uint2 a, uint2 b) {
 
 __device__ __forceinline__ qsa_wf8_t qsa_wmma(qsa_wbf8_t a, qsa_wbf8_t b,
                                               qsa_wf8_t c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_bf16(a, b, c);
 }
 
 __device__ __forceinline__ qsa_wf8_t qsa_wmma_f16(qsa_wh8_t a, qsa_wh8_t b,
                                                   qsa_wf8_t c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_f16(a, b, c);
 }
 
 __device__ __forceinline__ qsa_wh8_t qsa_int8_to_wh8(uint32_t w0, uint32_t w1) {
@@ -357,7 +358,7 @@ __device__ __forceinline__ void qsa_score_cta_body(
     const uint32_t mt = t >> 5u;
     if (mt * 4u >= valid_rows) return;
     constexpr bool kHasScale = (kDType == kQsaIndexInt8Scaled);
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     const uint32_t hi = lane >> 4u;
     const uint32_t lo = lane & 15u;
 
@@ -1512,7 +1513,7 @@ __device__ __forceinline__ void qsa_coarse_score_cta_body(
     const uint32_t lane = t & 31u;
     const uint32_t mt = t >> 5u;
     if (mt * 4u >= valid_rows) return;
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
     const uint32_t hi = lane >> 4u;
     const uint32_t lo = lane & 15u;
 

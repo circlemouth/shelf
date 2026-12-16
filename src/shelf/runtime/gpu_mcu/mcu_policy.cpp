@@ -213,6 +213,9 @@ McuPolicyResolution resolve_mcu_policy(
         out.mcu_shared_wgp = out.master_enabled;
         out.mcu_batch_mtp = out.master_enabled;
 
+        // Strix Halo has no worker HSACO and cannot opt into the RDNA4 ISA.
+        if (arch == "gfx1151") return out;
+
         // Explicit individual env overrides take precedence over master defaults.
         if (has_non_empty_value(env.shelf_mcu_mtp)) {
             out.mcu_mtp_mode = parse_explicit_mtp_override(*env.shelf_mcu_mtp);
@@ -336,6 +339,11 @@ McuHardwareContext probe_mcu_hardware_context(
 McuPolicyResolution resolve_runtime_mcu_policy(
     int device,
     bool emit_startup_log) noexcept {
+    if constexpr (!kMcuImagesBuilt) {
+        McuPolicyResolution disabled{};
+        disabled.disable_reason = McuAutoDisableReason::UnsupportedArch;
+        return disabled;
+    }
     try {
         const McuPolicyEnvInputs env = read_mcu_policy_env_inputs();
         std::optional<std::string_view> master_sv;
@@ -370,6 +378,7 @@ McuPolicyResolution resolve_runtime_mcu_policy(
 }
 
 uint32_t mcu_mtp_resolved_mode(int device) noexcept {
+    if constexpr (!kMcuImagesBuilt) return 0u;
     const char* explicit_mtp = std::getenv("SHELF_MCU_MTP");
     if (env_non_empty_raw(explicit_mtp)) {
         return parse_explicit_mtp_override(explicit_mtp);
@@ -396,6 +405,7 @@ uint32_t mcu_mtp_resolved_mode(int device) noexcept {
 }
 
 bool mcu_batch_decode_resolved_enabled(int device) noexcept {
+    if constexpr (!kMcuImagesBuilt) return false;
     const char* explicit_batch = std::getenv("SHELF_MCU_BATCH_DECODE");
     if (env_non_empty_raw(explicit_batch)) {
         return parse_explicit_bool_override(explicit_batch);
@@ -422,6 +432,7 @@ bool mcu_batch_decode_resolved_enabled(int device) noexcept {
 }
 
 bool mcu_shared_wgp_resolved_enabled(int device) noexcept {
+    if constexpr (!kMcuImagesBuilt) return false;
     const char* explicit_shared = std::getenv("SHELF_MCU_SHARED_WGP");
     if (env_non_empty_raw(explicit_shared)) {
         return parse_explicit_bool_override(explicit_shared);
@@ -448,6 +459,7 @@ bool mcu_shared_wgp_resolved_enabled(int device) noexcept {
 }
 
 bool mcu_batch_mtp_resolved_enabled(int device) noexcept {
+    if constexpr (!kMcuImagesBuilt) return false;
     const char* explicit_batch_mtp = std::getenv("SHELF_MCU_BATCH_MTP");
     if (env_non_empty_raw(explicit_batch_mtp)) {
         return parse_explicit_bool_override(explicit_batch_mtp);

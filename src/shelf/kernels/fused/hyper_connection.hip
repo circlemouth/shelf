@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/fused/hyper_connection.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
 
@@ -496,7 +497,7 @@ __device__ __forceinline__ uint32_t hc_pack_i8x4(
 template <uint32_t kHc, uint32_t kRowsTile>
 __global__ __launch_bounds__((kRowsTile / 16u) * 32u, 2) void hyper_up_mix_wide_kernel(
     HyperUpMixArgs args) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kCh = 16u;
     constexpr uint32_t kNt = kHc * kCh;
     constexpr uint32_t kKt = 32u;
@@ -592,7 +593,7 @@ __global__ __launch_bounds__((kRowsTile / 16u) * 32u, 2) void hyper_up_mix_wide_
                 const uint32_t b_row = c * 16u + lane_lo;
                 const short8_t bf = __builtin_bit_cast(
                     short8_t, *reinterpret_cast<const uint4*>(&sB[b_row * kPitch + k_off]));
-                acc[c] = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(af, bf, acc[c]);
+                acc[c] = ::shelf::gpu::wave32::wmma_bf16(af, bf, acc[c]);
             }
         }
     }
@@ -657,7 +658,7 @@ __global__ __launch_bounds__((kRowsTile / 16u) * 32u, 2) void hyper_up_mix_wide_
 template <uint32_t kHc, uint32_t kRowsTile>
 __global__ __launch_bounds__((kRowsTile / 16u) * 32u, 2) void hyper_up_mix_wide_w8a8_kernel(
     HyperUpMixArgs args) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kCh = 16u;
     constexpr uint32_t kNt = kHc * kCh;
     constexpr uint32_t kKt = 32u;
@@ -800,10 +801,10 @@ __global__ __launch_bounds__((kRowsTile / 16u) * 32u, 2) void hyper_up_mix_wide_
             const i32x2_t bf0{static_cast<int32_t>(bv0.x), static_cast<int32_t>(bv0.y)};
             const i32x2_t bf1{static_cast<int32_t>(bv1.x), static_cast<int32_t>(bv1.y)};
             i32x8_t step{0, 0, 0, 0, 0, 0, 0, 0};
-            step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                true, af0, true, bf0, step, false);
-            step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                true, af1, true, bf1, step, false);
+            step = ::shelf::gpu::wave32::wmma_i8(
+                af0, bf0, step);
+            step = ::shelf::gpu::wave32::wmma_i8(
+                af1, bf1, step);
             const float ws = smem.gemm.sWS[b_row];
             #pragma unroll
             for (uint32_t e = 0u; e < 8u; ++e) {
@@ -874,7 +875,7 @@ __global__ __launch_bounds__((kRowsTile / 16u) * 32u, 2) void hyper_up_mix_wide_
 template <uint32_t kHc, uint32_t kRowsTile, uint32_t kCh, uint32_t kKt>
 __global__ __launch_bounds__((kRowsTile / 16u) * (kCh / 16u) * 32u, 2) void hyper_up_mix_wide_w8a8_pq_kernel(
     HyperUpMixArgs args) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kNt = kHc * kCh;
     constexpr uint32_t kGroups = kKt / 32u;
     constexpr uint32_t kPitch = kKt + 8u;
@@ -1052,10 +1053,10 @@ __global__ __launch_bounds__((kRowsTile / 16u) * (kCh / 16u) * 32u, 2) void hype
                 const i32x2_t bf0{static_cast<int32_t>(bv0.x), static_cast<int32_t>(bv0.y)};
                 const i32x2_t bf1{static_cast<int32_t>(bv1.x), static_cast<int32_t>(bv1.y)};
                 i32x8_t step{0, 0, 0, 0, 0, 0, 0, 0};
-                step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, af0, true, bf0, step, false);
-                step = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                    true, af1, true, bf1, step, false);
+                step = ::shelf::gpu::wave32::wmma_i8(
+                    af0, bf0, step);
+                step = ::shelf::gpu::wave32::wmma_i8(
+                    af1, bf1, step);
                 const float ws = smem.gemm.sWS[b_row * kGroups + g];
                 #pragma unroll
                 for (uint32_t e = 0u; e < 8u; ++e) {
@@ -2243,7 +2244,7 @@ void shelf_gpu_mcu_hyper_apply_rmsnorm_256(const HyperApplyRmsNormArgs* args) {
 }
 #endif
 
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
 __device__ __forceinline__ short8_t hc_unpack_i8x8_to_short8(uint2 wv) {
     uint32_t wb[4];
     hc_unpack_i8x8_to_bf16x2(wv, wb);
@@ -2254,7 +2255,7 @@ __device__ __forceinline__ short8_t hc_unpack_i8x8_to_short8(uint2 wv) {
 template <uint32_t kSplitK>
 __global__ __launch_bounds__(kHcReadFusedThreads, 2) void hyper_read_fused_int8_w32_wmma_kernel(
     HyperReadFusedArgs args) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kP1APitch = 264u;
     constexpr uint32_t kP1WPitch = 272u;
     constexpr uint32_t kP2WPitch = 72u;
@@ -2429,8 +2430,8 @@ __global__ __launch_bounds__(kHcReadFusedThreads, 2) void hyper_read_fused_int8_
                     const short8_t bf1 = hc_unpack_i8x8_to_short8(
                         *reinterpret_cast<const uint2*>(smem.p1.sW + lane16 * kP1WPitch + k_sub1));
                     float8_t step = float8_t{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-                    step = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(af0, bf0, step);
-                    step = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(af1, bf1, step);
+                    step = ::shelf::gpu::wave32::wmma_bf16(af0, bf0, step);
+                    step = ::shelf::gpu::wave32::wmma_bf16(af1, bf1, step);
                     const float ws = smem.p1.sS[lane16 * 8u + wave];
 #pragma unroll
                     for (uint32_t e = 0u; e < 8u; ++e) {
@@ -2620,8 +2621,8 @@ __global__ __launch_bounds__(kHcReadFusedThreads, 2) void hyper_read_fused_int8_
                     const short8_t bf1 = hc_unpack_i8x8_to_short8(
                         *reinterpret_cast<const uint2*>(smem.p2.u.gemm.sW + w_row * kP2WPitch + k_w0 + 16u));
                     float8_t step = float8_t{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-                    step = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(af0, bf0, step);
-                    step = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(af1, bf1, step);
+                    step = ::shelf::gpu::wave32::wmma_bf16(af0, bf0, step);
+                    step = ::shelf::gpu::wave32::wmma_bf16(af1, bf1, step);
                     const float ws = smem.p2.u.gemm.sS[w_row * 2u + kh_wave];
 #pragma unroll
                     for (uint32_t e = 0u; e < 8u; ++e) {
@@ -2690,7 +2691,7 @@ __global__ __launch_bounds__(kHcReadFusedThreads, 2) void hyper_read_fused_int8_
 
 __global__ __launch_bounds__(kHcReadFusedThreads, 2) void hyper_up_mix_bf16_small_wmma_kernel(
     HyperUpMixArgs args) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kP2WPitch = 72u;
     constexpr uint32_t kP2ActTilePitch = 72u;
 
@@ -2792,8 +2793,8 @@ __global__ __launch_bounds__(kHcReadFusedThreads, 2) void hyper_up_mix_bf16_smal
                 short8_t, *reinterpret_cast<const uint4*>(smem.u.sW + w_row * kP2WPitch + k_w0));
             const short8_t bf1 = __builtin_bit_cast(
                 short8_t, *reinterpret_cast<const uint4*>(smem.u.sW + w_row * kP2WPitch + k_w0 + 16u));
-            acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(af0, bf0, acc);
-            acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(af1, bf1, acc);
+            acc = ::shelf::gpu::wave32::wmma_bf16(af0, bf0, acc);
+            acc = ::shelf::gpu::wave32::wmma_bf16(af1, bf1, acc);
         }
     }
 
@@ -2874,7 +2875,7 @@ bool hyper_up_mix_wide_eligible(const HyperUpMixArgs& args) noexcept {
         if ((args.input_stride & 7u) != 0u) return false;
         if ((reinterpret_cast<uintptr_t>(args.input) & 15u) != 0u) return false;
     }
-    return detail::device_supports_gfx12_wmma();
+    return detail::device_supports_shelf_wmma();
 }
 
 hipError_t launch_hyper_up_mix(const HyperUpMixArgs& args, hipStream_t stream, bool allow_small_wmma) {
@@ -2911,7 +2912,7 @@ hipError_t launch_hyper_up_mix(const HyperUpMixArgs& args, hipStream_t stream, b
         (reinterpret_cast<uintptr_t>(args.input) & 15u) == 0u &&
         (reinterpret_cast<uintptr_t>(args.normed) & 15u) == 0u &&
         (reinterpret_cast<uintptr_t>(args.output) & 15u) == 0u &&
-        detail::device_supports_gfx12_wmma()) {
+        detail::device_supports_shelf_wmma()) {
         const dim3 grid(args.hidden >> 4u, (args.rows + 15u) >> 4u);
         hyper_up_mix_bf16_small_wmma_kernel<<<grid, kHcReadFusedThreads, 0, stream>>>(args);
         return hipGetLastError();
@@ -3259,7 +3260,7 @@ hipError_t launch_hyper_read_fused_int8_w32(
     if (!hyper_read_fused_eligible(args)) return hipErrorNotSupported;
     constexpr uint32_t grid = 64u;
     const uint32_t width = 4u * args.hidden;
-    if (args.rows >= 3u && detail::device_supports_gfx12_wmma() &&
+    if (args.rows >= 3u && detail::device_supports_shelf_wmma() &&
         (reinterpret_cast<uintptr_t>(args.up_codes) & 15u) == 0u) {
         if (allow_split_k && (width & 1023u) == 0u &&
             static_cast<uint64_t>(args.lowrank) * 8ull <= args.hidden) {

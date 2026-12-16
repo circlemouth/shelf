@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <hip/hip_runtime.h>
 
 #include <cmath>
@@ -34,7 +35,7 @@ __global__ void wmma_uniform_e4m3_kernel(uint32_t a_byte, uint32_t b_byte, float
     const int32x2_t a0 = int32x2_t{av, av};
     const int32x2_t b0 = int32x2_t{bv, bv};
     float8_t c = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, b0, c);
+    c = ::shelf::gpu::wave32::wmma_fp8(a0, b0, c);
     #pragma unroll
     for (int j = 0; j < 8; ++j)
         out[threadIdx.x * 8u + static_cast<uint32_t>(j)] = c[j];

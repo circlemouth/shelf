@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/runtime/gpu_mcu/execution/batch_mtp_abi.h>
 #include <shelf/runtime/gpu_mcu/execution/shadow_ngram.h>
 #include <shelf/kernels/optimized/linear/head_screen.h>
@@ -227,8 +228,8 @@ __device__ __forceinline__ void bm_gemm_exl3_wmma_mt(
                         const u32x2_t bv = *reinterpret_cast<const u32x2_t*>(
                             s.u.exl3.qcache.codes + qrow_off[mt] + ks * 4u);
                         const int32x2_t b{static_cast<int32_t>(bv[0]), static_cast<int32_t>(bv[1])};
-                        acci[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                            true, a, true, b, acci[mt], false);
+                        acci[mt] = ::shelf::gpu::wave32::wmma_i8(
+                            a, b, acci[mt]);
                     }
                 }
 #pragma unroll
@@ -279,8 +280,8 @@ __device__ __forceinline__ void bm_gemm_exl3_wmma_mt(
                         const u32x2_t bv = *reinterpret_cast<const u32x2_t*>(
                             s.u.exl3.qcache.codes + qrow_off[0] + kh_off + ks * 4u);
                         const int32x2_t b{static_cast<int32_t>(bv[0]), static_cast<int32_t>(bv[1])};
-                        acci = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                            true, a, true, b, acci, false);
+                        acci = ::shelf::gpu::wave32::wmma_i8(
+                            a, b, acci);
                     }
                     if (has_next) {
 #pragma unroll
@@ -338,8 +339,8 @@ __device__ __forceinline__ void bm_gemm_exl3_wmma_mt(
                         const u32x2_t bv = *reinterpret_cast<const u32x2_t*>(
                             s.u.exl3.qcache.codes + qrow_off[mt] + buf_code_off + ks * 4u);
                         const int32x2_t b{static_cast<int32_t>(bv[0]), static_cast<int32_t>(bv[1])};
-                        acci[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                            true, a, true, b, acci[mt], false);
+                        acci[mt] = ::shelf::gpu::wave32::wmma_i8(
+                            a, b, acci[mt]);
                     }
                 }
 #pragma unroll
@@ -896,8 +897,8 @@ __device__ __forceinline__ void bm_hc_down_wmma_m(
                     const short8_t bx1 = m_ok ? bm_load_bf16_wmma_frag_g(xrow, ks1, k_half)
                                               : short8_t{0, 0, 0, 0, 0, 0, 0, 0};
                     f32x8_t ga{0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-                    ga = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(bx0, aw0, ga);
-                    ga = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(bx1, aw1, ga);
+                    ga = ::shelf::gpu::wave32::wmma_bf16(bx0, aw0, ga);
+                    ga = ::shelf::gpu::wave32::wmma_bf16(bx1, aw1, ga);
 #pragma unroll
                     for (uint32_t j = 0u; j < 8u; ++j) acc[j] += ga[j] * sw;
                 }
@@ -924,8 +925,8 @@ __device__ __forceinline__ void bm_hc_down_wmma_m(
                                               : short8_t{0, 0, 0, 0, 0, 0, 0, 0};
                     const short8_t bx1 = m_ok ? bm_load_bf16_wmma_frag_g(xrow, ks1, k_half)
                                               : short8_t{0, 0, 0, 0, 0, 0, 0, 0};
-                    acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(aw0, bx0, acc);
-                    acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(aw1, bx1, acc);
+                    acc = ::shelf::gpu::wave32::wmma_bf16(aw0, bx0, acc);
+                    acc = ::shelf::gpu::wave32::wmma_bf16(aw1, bx1, acc);
                 }
             }
             lds_barrier();
@@ -1141,8 +1142,8 @@ __device__ __forceinline__ void bm_hc_up_mix_wmma_m(
                     const short8_t bx1 = m_ok ? bm_load_bf16_wmma_frag_g(xrow, ks1, k_half)
                                               : short8_t{0, 0, 0, 0, 0, 0, 0, 0};
                     f32x8_t ga{0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-                    ga = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(bx0, aw0, ga);
-                    ga = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(bx1, aw1, ga);
+                    ga = ::shelf::gpu::wave32::wmma_bf16(bx0, aw0, ga);
+                    ga = ::shelf::gpu::wave32::wmma_bf16(bx1, aw1, ga);
 #pragma unroll
                     for (uint32_t j = 0u; j < 8u; ++j) acc[j] += ga[j] * sw;
                 }
@@ -1169,8 +1170,8 @@ __device__ __forceinline__ void bm_hc_up_mix_wmma_m(
                                               : short8_t{0, 0, 0, 0, 0, 0, 0, 0};
                     const short8_t bx1 = m_ok ? bm_load_bf16_wmma_frag_g(xrow, ks1, k_half)
                                               : short8_t{0, 0, 0, 0, 0, 0, 0, 0};
-                    acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(aw0, bx0, acc);
-                    acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(aw1, bx1, acc);
+                    acc = ::shelf::gpu::wave32::wmma_bf16(aw0, bx0, acc);
+                    acc = ::shelf::gpu::wave32::wmma_bf16(aw1, bx1, acc);
                 }
             }
             lds_barrier();
@@ -1390,7 +1391,7 @@ __device__ __forceinline__ void bm_router_logits_m(
                 const short8_t a = bm_load_bf16_wmma_frag(wrow, ks, k_half);
                 const short8_t b = m_ok ? bm_load_bf16_wmma_frag(xrow, ks, k_half)
                                         : short8_t{0, 0, 0, 0, 0, 0, 0, 0};
-                acc = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a, b, acc);
+                acc = ::shelf::gpu::wave32::wmma_bf16(a, b, acc);
             }
             float* lds = s.u.exl3.accum + warp * 256u + lane * 8u;
 #pragma unroll
@@ -4626,13 +4627,13 @@ __device__ __forceinline__ void bm_hs_fwd_wmma_body(const mcu::McuBatchMtpHeadAr
                 for (int mt = 0; mt < MT; ++mt) {
                     const uint32_t row_off = (static_cast<uint32_t>(mt) * 16u + col) * kSmStride;
                     const int32x2_t aA = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kA);
-                    acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aA, true, bA, acc[mt], false);
+                    acc[mt] = ::shelf::gpu::wave32::wmma_i8(aA, bA, acc[mt]);
                 }
 #pragma unroll
                 for (int mt = 0; mt < MT; ++mt) {
                     const uint32_t row_off = (static_cast<uint32_t>(mt) * 16u + col) * kSmStride;
                     const int32x2_t aB = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kB);
-                    acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aB, true, bB, acc[mt], false);
+                    acc[mt] = ::shelf::gpu::wave32::wmma_i8(aB, bB, acc[mt]);
                 }
             }
 #pragma unroll
@@ -5492,14 +5493,14 @@ void shelf_gpu_mcu_batch_hs_refine_argmax(const mcu::McuBatchMtpHeadArgs* a) {
                         if (arow_ok) __builtin_memcpy(&afrag[s_i], arow + g * 128u + s_i * 16u, sizeof(afrag[s_i]));
                     }
                     int32x8_t acc{};
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[0], true, fast_decode_tile_rate12<false, true>(cur[0], cur[1], lane), acc, false);
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[1], true, fast_decode_tile_rate12<true, true>(cur[1], cur[2], lane), acc, false);
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[2], true, fast_decode_tile_rate12<false, true>(cur[3], cur[4], lane), acc, false);
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[3], true, fast_decode_tile_rate12<true, true>(cur[4], cur[5], lane), acc, false);
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[4], true, fast_decode_tile_rate12<false, true>(cur[6], cur[7], lane), acc, false);
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[5], true, fast_decode_tile_rate12<true, true>(cur[7], cur[8], lane), acc, false);
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[6], true, fast_decode_tile_rate12<false, true>(cur[9], cur[10], lane), acc, false);
-                    acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[7], true, fast_decode_tile_rate12<true, true>(cur[10], cur[11], lane), acc, false);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[0], fast_decode_tile_rate12<false, true>(cur[0], cur[1], lane), acc);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[1], fast_decode_tile_rate12<true, true>(cur[1], cur[2], lane), acc);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[2], fast_decode_tile_rate12<false, true>(cur[3], cur[4], lane), acc);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[3], fast_decode_tile_rate12<true, true>(cur[4], cur[5], lane), acc);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[4], fast_decode_tile_rate12<false, true>(cur[6], cur[7], lane), acc);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[5], fast_decode_tile_rate12<true, true>(cur[7], cur[8], lane), acc);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[6], fast_decode_tile_rate12<false, true>(cur[9], cur[10], lane), acc);
+                    acc = ::shelf::gpu::wave32::wmma_i8(afrag[7], fast_decode_tile_rate12<true, true>(cur[10], cur[11], lane), acc);
                     if (g + 1u < groups) {
 #pragma unroll
                         for (uint32_t w_i = 0u; w_i < 12u; ++w_i) cur[w_i] = nxt[w_i];

@@ -6,6 +6,7 @@
 #include "quality_core.h"
 
 #include <shelf/core/memory/arena.h>
+#include <shelf/core/memory/arena_budget.h>
 #include <shelf/core/memory/gpu_memory_manager.h>
 #include <shelf/core/status.h>
 #include <shelf/models/loaded_model.h>
@@ -914,8 +915,7 @@ int run_quality(int argc, char** argv) {
             fprintf(stderr, "hipMemGetInfo failed: %s\n", hipGetErrorString(hip_err));
             return 1;
         }
-        const std::size_t margin = 820ull * 1024ull * 1024ull;
-        arena_bytes = free_bytes > margin ? free_bytes - margin : free_bytes / 2u;
+        arena_bytes = shelf::gpu::automatic_arena_bytes(free_bytes);
         if (arena_bytes == 0) {
             fprintf(stderr, "no VRAM available for the arena\n");
             return 1;

@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/models/hy4_flash/mla_prefill.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/decode.h>
 
@@ -100,7 +101,7 @@ __global__ void project_query(const uint16_t *q, const _Float16 *w, _Float16 *qu
             a[j] = w[(size_t(h) * 448 + k + hi * 4 + j % 4 + 8 * (j / 4)) * 512 + col + lo];
         if (r < rows)
             b = half_from_bf(q + (size_t(q_row) * heads + h) * 256 + k + hi * 4);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
     }
     if (r < rows)
         for (int j = 0; j < 8; ++j)
@@ -144,7 +145,7 @@ __global__ void __launch_bounds__(256) project_query_tiled(const uint16_t *q, co
                 a[j] = w_lds[hi * 4 + (j & 3) + 8 * (j >> 2)][c_off];
 #pragma unroll
             for (int mt = 0; mt < 2; ++mt)
-                acc[mt][nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b[mt], acc[mt][nt]);
+                acc[mt][nt] = ::shelf::gpu::wave32::wmma_f16(a, b[mt], acc[mt][nt]);
         }
         __syncthreads();
     }
@@ -215,7 +216,7 @@ __global__ void __launch_bounds__(256) recall_scores_tiled(const _Float16 *input
                 H8 b = half_frag(&s_b[(w_h * NT + nt) * 16 + lo][ks + hi * 4]);
 #pragma unroll
                 for (int mt = 0; mt < MT; ++mt)
-                    acc[mt][nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a[mt], b, acc[mt][nt]);
+                    acc[mt][nt] = ::shelf::gpu::wave32::wmma_f16(a[mt], b, acc[mt][nt]);
             }
         }
         __syncthreads();
@@ -249,7 +250,7 @@ __global__ void __launch_bounds__(256) recall_scores_tiled(const _Float16 *input
                 H8 b = half_frag(&s_b[(w_h * NT + nt) * 16 + lo][ks + hi * 4]);
 #pragma unroll
                 for (int mt = 0; mt < MT; ++mt)
-                    acc[mt][nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a[mt], b, acc[mt][nt]);
+                    acc[mt][nt] = ::shelf::gpu::wave32::wmma_f16(a[mt], b, acc[mt][nt]);
             }
         }
         __syncthreads();
@@ -295,7 +296,7 @@ __global__ void recall_scores(const _Float16 *input, const _Float16 *query, cons
         H8 b{};
         if (h < heads)
             b = half_frag(query + (size_t(r) * heads + h) * 512 + k + hi * 4);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
     }
     for (int k = 0; k < 64; k += 16) {
         H8 a{};
@@ -304,7 +305,7 @@ __global__ void recall_scores(const _Float16 *input, const _Float16 *query, cons
         H8 b{};
         if (h < heads)
             b = half_from_bf(q + (size_t(r) * heads + h) * 256 + 192 + k + hi * 4);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
     }
     if (h < heads) {
         for (int j = 0; j < 8; ++j) {
@@ -325,7 +326,7 @@ __global__ void project_value(const _Float16 *values, const _Float16 *w, const u
         H8 b{};
         if (r < rows)
             b = half_frag(values + (size_t(r) * heads + h) * 512 + k + hi * 4);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
     }
     if (r < rows)
         for (int j = 0; j < 8; ++j) {
@@ -373,7 +374,7 @@ __global__ void __launch_bounds__(256) project_value_tiled(const _Float16 *value
                 H8 b = half_frag(&v_lds[(w_m * 4 + mt) * 16 + lo][ks + hi * 4]);
 #pragma unroll
                 for (int nt = 0; nt < 2; ++nt)
-                    acc[mt][nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a[nt], b, acc[mt][nt]);
+                    acc[mt][nt] = ::shelf::gpu::wave32::wmma_f16(a[nt], b, acc[mt][nt]);
             }
         }
         __syncthreads();
@@ -491,7 +492,7 @@ __global__ void __launch_bounds__(256) recall_scores_packed(const _Float16 *__re
 #pragma unroll
             for (int mt = 0; mt < 2; ++mt) {
                 H8 a = half_frag(&s_a[(w_k + mt * 4) * 16 + lo][ks + hi * 4]);
-                acc[mt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc[mt]);
+                acc[mt] = ::shelf::gpu::wave32::wmma_f16(a, b, acc[mt]);
             }
         }
         __syncthreads();
@@ -521,7 +522,7 @@ __global__ void __launch_bounds__(256) recall_scores_packed(const _Float16 *__re
 #pragma unroll
             for (int mt = 0; mt < 2; ++mt) {
                 H8 a = half_frag(&s_a[(w_k + mt * 4) * 16 + lo][ks + hi * 4]);
-                acc[mt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc[mt]);
+                acc[mt] = ::shelf::gpu::wave32::wmma_f16(a, b, acc[mt]);
             }
         }
         __syncthreads();
@@ -734,8 +735,8 @@ __global__ void __launch_bounds__(256) recall_values_norm_packed(const _Float16 
                 const int pos = hi * 4 + (j & 3) + 8 * (j >> 2);
                 a_v[j] = reinterpret_cast<const _Float16 *>(&s_v_u4[pos][v_chunk ^ (pos & 7)])[v_in];
             }
-            o_acc[0][nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a_v, b[0], o_acc[0][nt]);
-            o_acc[1][nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a_v, b[1], o_acc[1][nt]);
+            o_acc[0][nt] = ::shelf::gpu::wave32::wmma_f16(a_v, b[0], o_acc[0][nt]);
+            o_acc[1][nt] = ::shelf::gpu::wave32::wmma_f16(a_v, b[1], o_acc[1][nt]);
         }
         __syncthreads();
     }
@@ -890,7 +891,7 @@ __global__ void __launch_bounds__(256) recall_values_norm_single(const _Float16 
                 const int pos = hi * 4 + (j & 3) + 8 * (j >> 2);
                 a_v[j] = reinterpret_cast<const _Float16 *>(&s_v_u4[pos][v_chunk ^ (pos & 7)])[v_in];
             }
-            acc[nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a_v, b, acc[nt]);
+            acc[nt] = ::shelf::gpu::wave32::wmma_f16(a_v, b, acc[nt]);
         }
         __syncthreads();
     }
@@ -973,7 +974,7 @@ __global__ void __launch_bounds__(256) recall_fused_batch(const _Float16 *input,
             for (int ks = 0; ks < 32; ks += 16) {
                 H8 a = half_frag(&smem.qk.s_a[wave * 16 + lo][ks + hi * 4]);
                 H8 b = half_frag(&smem.qk.s_b[lo][ks + hi * 4]);
-                acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+                acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
             }
             __syncthreads();
         }
@@ -1000,7 +1001,7 @@ __global__ void __launch_bounds__(256) recall_fused_batch(const _Float16 *input,
             for (int ks = 0; ks < 32; ks += 16) {
                 H8 a = half_frag(&smem.qk.s_a[wave * 16 + lo][ks + hi * 4]);
                 H8 b = half_frag(&smem.qk.s_b[lo][ks + hi * 4]);
-                acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+                acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
             }
             __syncthreads();
         }
@@ -1091,7 +1092,7 @@ __global__ void __launch_bounds__(256) recall_fused_batch(const _Float16 *input,
 #pragma unroll
                     for (int j = 0; j < 8; ++j)
                         a[j] = smem.pv.s_v[ks + hi * 4 + (j & 3) + 8 * (j >> 2)][c_idx];
-                    acc[nt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc[nt]);
+                    acc[nt] = ::shelf::gpu::wave32::wmma_f16(a, b, acc[nt]);
                 }
             }
             __syncthreads();
@@ -1141,7 +1142,7 @@ __global__ void recall_scores_sparse(const _Float16 *input, const _Float16 *quer
         H8 b{};
         if (h < heads)
             b = half_frag(query + (size_t(r) * heads + h) * 512 + k + hi * 4);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
     }
     for (int k = 0; k < 64; k += 16) {
         H8 a{};
@@ -1150,7 +1151,7 @@ __global__ void recall_scores_sparse(const _Float16 *input, const _Float16 *quer
         H8 b{};
         if (h < heads)
             b = half_from_bf(q + (size_t(q_row) * heads + h) * 256 + 192 + k + hi * 4);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
     }
     if (h < heads) {
         for (int j = 0; j < 8; ++j) {
@@ -1204,7 +1205,7 @@ __global__ void recall_values_sparse(const _Float16 *input, const uint16_t *prob
         H8 b{};
         if (h < heads)
             b = half_from_bf(probs + (size_t(r) * heads + h) * pitch + k + hi * 4);
-        acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, acc);
+        acc = ::shelf::gpu::wave32::wmma_f16(a, b, acc);
     }
     if (h < heads)
         for (int j = 0; j < 8; ++j)

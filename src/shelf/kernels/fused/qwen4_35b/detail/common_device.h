@@ -1,4 +1,5 @@
 #pragma once
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/runtime/tp/p2p_protocol_contract.h>
 #include <shelf/kernels/fused/qwen4_35b/megakernel.h>
 #include <shelf/kernels/fused/detail/qsa_common.h>
@@ -3591,7 +3592,7 @@ __device__ __forceinline__ void rotg4_wmma_attn_cta(
                     kf[e] = s.u.attn.kv.tile[lo][d_base + hi * 4u + e];
                     kf[4u + e] = s.u.attn.kv.tile[lo][d_base + hi * 4u + 8u + e];
                 }
-                s_acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(qf, kf, s_acc);
+                s_acc = ::shelf::gpu::wave32::wmma_f16(qf, kf, s_acc);
             }
         } else {
 #pragma unroll
@@ -3603,7 +3604,7 @@ __device__ __forceinline__ void rotg4_wmma_attn_cta(
                     kf[e] = s.u.attn.kv.tile[lo][d_base + hi * 4u + e];
                     kf[4u + e] = s.u.attn.kv.tile[lo][d_base + hi * 4u + 8u + e];
                 }
-                s_acc = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(q_frag[ks], kf, s_acc);
+                s_acc = ::shelf::gpu::wave32::wmma_f16(q_frag[ks], kf, s_acc);
             }
         }
         lds_barrier();
@@ -3738,7 +3739,7 @@ __device__ __forceinline__ void rotg4_wmma_attn_cta(
                     vf[e] = s.u.attn.kv.tile[hi * 4u + e][d_base + lo];
                     vf[4u + e] = s.u.attn.kv.tile[hi * 4u + 8u + e][d_base + lo];
                 }
-                o_ns = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(pf, vf, o_ns);
+                o_ns = ::shelf::gpu::wave32::wmma_f16(pf, vf, o_ns);
                 if (hi == 0u) {
 #pragma unroll
                     for (uint32_t e = 0u; e < 8u; ++e) {
@@ -3758,7 +3759,7 @@ __device__ __forceinline__ void rotg4_wmma_attn_cta(
                     vf[e] = s.u.attn.kv.tile[hi * 4u + e][d_base + lo];
                     vf[4u + e] = s.u.attn.kv.tile[hi * 4u + 8u + e][d_base + lo];
                 }
-                o_acc[ns] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(pf, vf, o_acc[ns]);
+                o_acc[ns] = ::shelf::gpu::wave32::wmma_f16(pf, vf, o_acc[ns]);
             }
         }
     }

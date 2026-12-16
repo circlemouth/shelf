@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/core/gpu/cleanup.h>
 #include <shelf/inference/execution/cpu_moe.h>
 #include <shelf/inference/execution/exl3_dispatch_decision.h>
@@ -118,7 +119,7 @@ __device__ __forceinline__ void decode_biased(const uint32_t* tile, uint32_t lan
 __global__ __launch_bounds__(512u)
 void one_row_gate_up_swiglu_kernel(krn::Exl3GemmArgs gate, krn::Exl3GemmArgs up,
                                    shelf::bf16_t* act_out, uint32_t act_row_stride) {
-#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1200__) || defined(__gfx1201__)
+#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr uint32_t kBits = 4u;
     constexpr uint32_t kXqPitch = 272u;
     constexpr float kInvSqrt128 = 0.08838834764831844055f;
@@ -215,7 +216,7 @@ void one_row_gate_up_swiglu_kernel(krn::Exl3GemmArgs gate, krn::Exl3GemmArgs up,
             a[1] = static_cast<int32_t>((biased[4] | (biased[5] << 8u) |
                                         (biased[6] << 16u) | (biased[7] << 24u)) ^
                                        0x80808080u);
-            acci = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, a, true, b, acci, false);
+            acci = ::shelf::gpu::wave32::wmma_i8(a, b, acci);
         }
         const float row_scale = xs[h][c];
 #pragma unroll
@@ -412,7 +413,7 @@ bool match(const Program& program, size_t s, HostExecutionContext& ctx, Match& o
         a.exl3_mod4_packed = w.payload.exl3.exl3_mod4_packed;
         return a;
     };
-    if (!krn::detail::device_supports_gfx12_wmma()) return false;
+    if (!krn::detail::device_supports_shelf_wmma()) return false;
     out.gate = make_args(gw, go.ptr, go.row_stride);
     out.up = make_args(uw, uo.ptr, uo.row_stride);
     out.act = ao.ptr;
@@ -1992,7 +1993,7 @@ Result<OptimizedLaunchResult> try_launch_moe_combine_hyper_apply(
          ctx.num_prefill_requests != 0u) &&
         comb_index + 3u < dispatch_end && rows > 16u && hc == 4u &&
         hidden <= 2048u && (hidden & 31u) == 0u && (width & 31u) == 0u &&
-        ::shelf::kernel::detail::device_supports_gfx12_wmma()) {
+        ::shelf::kernel::detail::device_supports_shelf_wmma()) {
         const auto& b_norm = program.dispatches[comb_index + 2u];
         const auto& b_down = program.dispatches[comb_index + 3u];
         const bool tp_ok = !ctx.tp_peer_armed ||
@@ -2483,7 +2484,7 @@ Result<OptimizedLaunchResult> try_launch_moe_grouped_prefill_fused(
         ctx.value_trace != nullptr || ctx.layer_override_count != 0u ||
         ctx.weights == nullptr || ctx.workspace == nullptr ||
         (ctx.exl3_accum == nullptr && ctx.exl3_dense == nullptr) ||
-        !::shelf::kernel::detail::device_supports_gfx12_wmma()) {
+        !::shelf::kernel::detail::device_supports_shelf_wmma()) {
         return kNone;
     }
     const auto& gd = program.dispatches[index + 0u];

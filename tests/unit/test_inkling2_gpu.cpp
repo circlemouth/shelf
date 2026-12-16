@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
         check(count == 1, "run with exactly one broker-assigned GPU");
         hipDeviceProp_t props{};
         hip(hipGetDeviceProperties(&props, 0));
-        check(shelf::gpu::is_rdna4_arch_name(props.gcnArchName), "requires RDNA4 (gfx1201/gfx1200)");
+        check(shelf::gpu::supports_compute(props), shelf::gpu::compute_target());
         std::printf("device: %s (%s)\n", props.name, props.gcnArchName);
         const std::size_t mib = 1024 * 1024;
         auto arena = require(shelf::gpu::GpuArena::create(0, (real ? 19456 : exl ? 128 : 64) * mib));

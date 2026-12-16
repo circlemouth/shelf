@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/models/hy4_flash/linear.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/decode.h>
 #include <shelf/quantization/exl3/exl3_int8.h>
@@ -155,8 +156,8 @@ __global__ void __launch_bounds__(kWaves * 32u) exl3_mul24_prefill_wmma_lds_kern
                 const int32x2_t a = lds.xbuf[(wave_m * (MT * kWaveRows) + mt * kWaveRows + col) * 16u + swiz];
                 #pragma unroll
                 for (uint32_t nt = 0u; nt < NT; ++nt)
-                    acc[mt][nt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                        true, b_cur[nt], true, a, acc[mt][nt], false);
+                    acc[mt][nt] = ::shelf::gpu::wave32::wmma_i8(
+                        b_cur[nt], a, acc[mt][nt]);
             }
             if (s < 7u) {
                 #pragma unroll
@@ -403,8 +404,8 @@ __global__ void __launch_bounds__(kWaves * 32u) exl3_mul24_prefill_wmma_kernel(
                 }
                 #pragma unroll
                 for (uint32_t nt = 0; nt < NT; ++nt)
-                    acc[mt][nt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(
-                        true, a, true, b[nt], acc[mt][nt], false);
+                    acc[mt][nt] = ::shelf::gpu::wave32::wmma_i8(
+                        a, b[nt], acc[mt][nt]);
             }
         }
 
@@ -521,10 +522,17 @@ hipError_t shelf_hy4_prefill_wmma_fused(
         code_stride < k || scale_stride_bytes < (k / 128u) * sizeof(float))
         return hipErrorInvalidValue;
     constexpr uint32_t kSwizzle = 8u;
+#if defined(SHELF_STRIX_HALO)
+    // Reuse the existing linear full-CTA mapping on 4x2 fused epilogues.
+    // The swizzled variant spills when all K fragments are replicated.
+    constexpr uint32_t kWideSwizzle = 1u;
+#else
+    constexpr uint32_t kWideSwizzle = kSwizzle;
+#endif
     const bool use_128m = (padded_output / 128u) * (rows / 128u) >= 64u;
     if (f32_output) {
         if (use_128m)
-            return launch_tiles_lds<4u, 2u, 2u, kSwizzle, 2u>(
+            return launch_tiles_lds<4u, 2u, 2u, kWideSwizzle, 2u>(
                 codes, scales, code_stride, scale_stride_bytes, dense_weights, nullptr,
                 rows, padded_output, k, stream, splits, svh, nullptr, f32_output, output_width);
         return launch_tiles_lds<2u, 2u, 2u, kSwizzle, 2u>(
@@ -532,7 +540,7 @@ hipError_t shelf_hy4_prefill_wmma_fused(
             rows, padded_output, k, stream, splits, svh, nullptr, f32_output, output_width);
     }
     if (use_128m)
-        return launch_tiles_lds<4u, 2u, 2u, kSwizzle, 1u>(
+        return launch_tiles_lds<4u, 2u, 2u, kWideSwizzle, 1u>(
             codes, scales, code_stride, scale_stride_bytes, dense_weights, nullptr,
             rows, padded_output, k, stream, splits, svh, bf16_output, nullptr, output_width);
     return launch_tiles_lds<2u, 2u, 2u, kSwizzle, 1u>(

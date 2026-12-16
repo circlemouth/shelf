@@ -446,7 +446,7 @@ int main() {
         std::printf("SKIP no HIP device\n");
         return 0;
     }
-    if (!shelf::kernel::detail::device_supports_gfx12_wmma()) {
+    if (!shelf::kernel::detail::device_supports_shelf_wmma()) {
         std::printf("SKIP gfx12 wmma unsupported\n");
         return 0;
     }

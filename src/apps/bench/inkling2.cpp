@@ -1,3 +1,4 @@
+#include <shelf/core/memory/arena_budget.h>
 #include "inkling2.h"
 #include "quality_core.h"
 
@@ -316,11 +317,10 @@ int run_inkling(const InklingOptions& opts, const inkling2::Config& cfg) {
     std::size_t free, total;
     auto s = hip_status(hipMemGetInfo(&free, &total), "inkling2: query available VRAM");
     if (!s.ok()) return fail(s);
-    constexpr std::size_t margin = 820 * 1024 * 1024;
     const double requested = opts.arena_gib * (1ull << 30);
     if (!std::isfinite(requested) || requested < 0 || requested > free)
         return fail(invalid("inkling2: arena exceeds available VRAM"));
-    const auto bytes = requested ? static_cast<std::size_t>(requested) : (free > margin ? free - margin : free / 2);
+    const auto bytes = requested ? static_cast<std::size_t>(requested) : shelf::gpu::automatic_arena_bytes(free);
     auto arena = gpu::GpuArena::create(opts.device, bytes);
     if (!arena.ok()) return fail(arena.status());
     s = run(opts, cfg, tokens, start, arena.value(), free);

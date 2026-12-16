@@ -2,6 +2,7 @@
 #include "bench_runners.h"
 #include "executor_build.h"
 #include <shelf/core/memory/arena.h>
+#include <shelf/core/memory/arena_budget.h>
 #include <shelf/core/memory/gpu_memory_manager.h>
 #include <shelf/models/loaded_model.h>
 #include <shelf/models/model_weights_factory.h>
@@ -465,8 +466,7 @@ int run_batch(int argc, char** argv) {
             std::fprintf(stderr, "hipMemGetInfo failed: %s\n", hipGetErrorString(arena_err));
             return 1;
         }
-        const std::size_t margin = 820ull * 1024ull * 1024ull;
-        arena_bytes = free_bytes > margin ? free_bytes - margin : free_bytes / 2u;
+        arena_bytes = shelf::gpu::automatic_arena_bytes(free_bytes);
         if (arena_bytes == 0) {
             std::fprintf(stderr, "no VRAM available for the arena\n");
             return 1;

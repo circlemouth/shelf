@@ -1,6 +1,7 @@
 #include <shelf/runtime/gpu_mcu/p2p/p2p_allreduce_mcu.h>
 
 #include <shelf/core/gpu/cleanup.h>
+#include <shelf/runtime/gpu_mcu/mcu_policy.h>
 #include <shelf/core/gpu/scoped_device.h>
 
 #include <shelf_gpu_mcu_p2p_allreduce_mcu_hsaco.inc>
@@ -28,6 +29,7 @@ uint64_t epoch_half_modulus(uint32_t bits) noexcept {
 }
 
 bool mcu_p2p_tp2_opt_in_enabled() noexcept {
+    if constexpr (!kMcuImagesBuilt) return false;
     const char* env = std::getenv("SHELF_MCU_TP_P2P");
     return env != nullptr && env[0] == '1' && env[1] == '\0';
 }

@@ -1,6 +1,7 @@
 #include "kv_tier_common.h"
 
 #include <shelf/core/memory/arena.h>
+#include <shelf/core/memory/arena_budget.h>
 #include <shelf/engine/compute_session.h>
 #include <shelf/engine/serve.h>
 #include <shelf/inference/state/paged_kv_pool.h>
@@ -867,8 +868,7 @@ int run_multi_turn(int argc, char** argv) {
                      hipGetErrorString(mem_err));
         return 1;
     }
-    const std::size_t margin = 820ull * 1024ull * 1024ull;
-    const std::size_t arena_bytes = free_bytes > margin ? free_bytes - margin : free_bytes / 2u;
+    const std::size_t arena_bytes = shelf::gpu::automatic_arena_bytes(free_bytes);
     if (arena_bytes == 0u) {
         std::fprintf(stderr, "error: no VRAM available for arena\n");
         return 1;

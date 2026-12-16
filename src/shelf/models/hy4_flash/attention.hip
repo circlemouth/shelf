@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <hip/hip_fp16.h>
 #include <rocprim/block/block_scan.hpp>
 #include <shelf/models/hy4_flash/attention.h>
@@ -482,7 +483,7 @@ __global__ void __launch_bounds__(256) index_scores_wmma_tiled(Mat q, Mat weight
         IndexSum dots{};
 #pragma unroll
         for (int ks = 0; ks < 8; ++ks)
-            dots = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(
+            dots = ::shelf::gpu::wave32::wmma_bf16(
                 index_fragment(query + ks * 16), k_frag[ks], dots);
         float sum = 0.f;
 #pragma unroll
@@ -509,7 +510,7 @@ __global__ void index_scores_wmma(Mat q, Mat weights, const uint16_t *groups, in
     IndexSum dots{};
 #pragma unroll
     for (int k = 0; k < 128; k += 16)
-        dots = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(index_fragment(query + k),
+        dots = ::shelf::gpu::wave32::wmma_bf16(index_fragment(query + k),
                                                                   index_fragment(key + k), dots);
     float sum = 0;
 #pragma unroll

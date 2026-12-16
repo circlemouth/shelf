@@ -357,7 +357,7 @@ Result<OptimizedLaunchResult> try_launch_hyper_apply_rmsnorm(
     args.eps = norm.eps;
 
     if (dispatch_index + 2u < dispatch_end && rows > 16u && (hidden % 32u) == 0u &&
-        (width % 32u) == 0u && ::shelf::kernel::detail::device_supports_gfx12_wmma()) {
+        (width % 32u) == 0u && ::shelf::kernel::detail::device_supports_shelf_wmma()) {
         const auto& b2 = program.dispatches[dispatch_index + 2u];
         const bool tp_ok = !ctx.tp_peer_armed ||
                            (ctx.tp_peer_value != b0.output_slots[0] &&
@@ -695,7 +695,7 @@ Result<OptimizedLaunchResult> try_launch_rmsnorm_linear_int8_w32_w8a8(
     if (dispatch_index + 1u >= dispatch_end || dispatch_end > program.dispatches.size()) {
         return miss;
     }
-    if (!::shelf::kernel::detail::device_supports_gfx12_wmma()) return miss;
+    if (!::shelf::kernel::detail::device_supports_shelf_wmma()) return miss;
 
     const auto& b0 = program.dispatches[dispatch_index];
     const auto& b1 = program.dispatches[dispatch_index + 1u];

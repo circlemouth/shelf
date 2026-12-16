@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/models/inkling2/gpu_ops.h>
 #include <shelf/kernels/optimized/linear/bf16.h>
 #include <shelf/kernels/fused/exl3/decode.h>
@@ -635,7 +636,7 @@ __global__ void inkling2_prefill_projection([[maybe_unused]] const bf16_t* x, [[
                                            [[maybe_unused]] const std::int8_t* w_codes, [[maybe_unused]] const fp16_t* w_scales,
                                            [[maybe_unused]] float* out, [[maybe_unused]] int n, [[maybe_unused]] int k,
                                            [[maybe_unused]] int batch, [[maybe_unused]] bool round) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr int panel = 32, pitch = panel + 8, width = wide ? 64 : 16, height = wide ? 64 : 16;
     constexpr int nthreads = wide ? 128 : 32, wavecols = wide ? 2 : 1, subtiles = wide ? 2 : 1;
     __shared__ __align__(16) bf16_t xs[height][pitch], ws[width][pitch];
@@ -673,7 +674,7 @@ __global__ void inkling2_prefill_projection([[maybe_unused]] const bf16_t* x, [[
                 const auto weight = fragment(ws[f + a * 16 + lane], kk);
                 #pragma unroll
                 for (int b = 0; b < subtiles; ++b) {
-                    acc[b][a] = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(
+                    acc[b][a] = ::shelf::gpu::wave32::wmma_bf16(
                         weight, fragment(xs[q + b * 16 + lane], kk), acc[b][a]);
                 }
             }
@@ -698,7 +699,7 @@ __global__ void inkling2_prefill_projection([[maybe_unused]] const bf16_t* x, [[
 
 __global__ void inkling2_prefill_controller([[maybe_unused]] float* dest, [[maybe_unused]] const float* message, [[maybe_unused]] Controller w,
                                            [[maybe_unused]] const float* rank, [[maybe_unused]] int d, [[maybe_unused]] int batch) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr int tokens = 32, width = 64, k = Config::gate_rank, pitch = k + 8;
     static_assert(k == 64);
     __shared__ __align__(16) bf16_t gain[width][pitch], forget[width][pitch], ranks[tokens][pitch];
@@ -733,10 +734,10 @@ __global__ void inkling2_prefill_controller([[maybe_unused]] float* dest, [[mayb
         const int p = j + half * 4, fc = wave * 16 + lane;
         const auto g = fragment(gain[fc], p), f = fragment(forget[fc], p);
         const auto x0 = fragment(ranks[lane], p), x1 = fragment(ranks[lane + 16], p);
-        g0 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(g, x0, g0);
-        g1 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(g, x1, g1);
-        f0 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(f, x0, f0);
-        f1 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(f, x1, f1);
+        g0 = ::shelf::gpu::wave32::wmma_bf16(g, x0, g0);
+        g1 = ::shelf::gpu::wave32::wmma_bf16(g, x1, g1);
+        f0 = ::shelf::gpu::wave32::wmma_bf16(f, x0, f0);
+        f1 = ::shelf::gpu::wave32::wmma_bf16(f, x1, f1);
     }
     const int offset = (row + lane) * d + col + wave * 16 + half * 8;
     #pragma unroll
@@ -769,11 +770,11 @@ __device__ Frag weight_fragment(const std::uint8_t* codes, const std::uint8_t* s
         const float scale = fast_e8m0(scales[k / 32]);
         const auto lo = *reinterpret_cast<const std::uint32_t*>(codes + k);
         const auto hi = *reinterpret_cast<const std::uint32_t*>(codes + k + 8);
-#if defined(__gfx1200__) || defined(__gfx1201__)
-        const auto lo01 = __builtin_amdgcn_cvt_pk_f32_fp8(lo, false);
-        const auto lo23 = __builtin_amdgcn_cvt_pk_f32_fp8(lo, true);
-        const auto hi01 = __builtin_amdgcn_cvt_pk_f32_fp8(hi, false);
-        const auto hi23 = __builtin_amdgcn_cvt_pk_f32_fp8(hi, true);
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
+        const auto lo01 = ::shelf::gpu::wave32::unpack_fp8(lo, false);
+        const auto lo23 = ::shelf::gpu::wave32::unpack_fp8(lo, true);
+        const auto hi01 = ::shelf::gpu::wave32::unpack_fp8(hi, false);
+        const auto hi23 = ::shelf::gpu::wave32::unpack_fp8(hi, true);
         a = {static_cast<short>(encode(lo01[0] * scale).data), static_cast<short>(encode(lo01[1] * scale).data),
              static_cast<short>(encode(lo23[0] * scale).data), static_cast<short>(encode(lo23[1] * scale).data),
              static_cast<short>(encode(hi01[0] * scale).data), static_cast<short>(encode(hi01[1] * scale).data),
@@ -793,7 +794,7 @@ template <bool nv>
 __global__ void inkling2_grouped_linear([[maybe_unused]] const bf16_t* x, [[maybe_unused]] Packed w, [[maybe_unused]] const int* routes,
                                        [[maybe_unused]] const int* counts, [[maybe_unused]] const int* tiles, [[maybe_unused]] float* out, [[maybe_unused]] int batch,
                                        [[maybe_unused]] int top_k, [[maybe_unused]] bool broadcast) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     if (static_cast<int>(blockIdx.y) >= tiles[0]) return;
     const int tile = tiles[blockIdx.y + 1], expert = tile / batch;
     const int start_row = tile % batch + blockIdx.z * 32;
@@ -820,12 +821,12 @@ __global__ void inkling2_grouped_linear([[maybe_unused]] const bf16_t* x, [[mayb
         const Frag a0 = r0 < w.rows ? weight_fragment<nv>(codes, scales, k, outer) : Frag{};
         const Frag a1 = r1 < w.rows ? weight_fragment<nv>(codes + 16 * (w.cols / packing),
                                                           scales + 16 * (w.cols / group), k, outer) : Frag{};
-        acc0 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a0, b, acc0);
-        acc1 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a1, b, acc1);
+        acc0 = ::shelf::gpu::wave32::wmma_bf16(a0, b, acc0);
+        acc1 = ::shelf::gpu::wave32::wmma_bf16(a1, b, acc1);
         if (second) {
             const Frag b1 = valid_second ? fragment(x1, k) : Frag{};
-            acc2 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a0, b1, acc2);
-            acc3 = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a1, b1, acc3);
+            acc2 = ::shelf::gpu::wave32::wmma_bf16(a0, b1, acc2);
+            acc3 = ::shelf::gpu::wave32::wmma_bf16(a1, b1, acc3);
         }
     }
     const int feature = first + half * 8;
@@ -851,14 +852,14 @@ __global__ void inkling2_grouped_linear([[maybe_unused]] const bf16_t* x, [[mayb
     return __uint_as_float(bits | ((code & 8u) << 28));
 }
 
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
 __device__ uint4 expand_mxfp8(unsigned lo, unsigned hi, float scale) {
     unsigned p[4];
     #pragma unroll
     for (int j = 0; j < 4; ++j) {
         const auto word = j < 2 ? lo : hi;
-        const auto v = (j & 1) ? __builtin_amdgcn_cvt_pk_f32_fp8(word, true)
-                               : __builtin_amdgcn_cvt_pk_f32_fp8(word, false);
+        const auto v = (j & 1) ? ::shelf::gpu::wave32::unpack_fp8(word, true)
+                               : ::shelf::gpu::wave32::unpack_fp8(word, false);
         p[j] = static_cast<unsigned>(encode(v[0] * scale).data)
              | (static_cast<unsigned>(encode(v[1] * scale).data) << 16);
     }
@@ -889,7 +890,7 @@ template <bool nv, bool gate, int rows, int features>
 __global__ void inkling2_grouped_wmma([[maybe_unused]] const bf16_t* x, [[maybe_unused]] Packed w, [[maybe_unused]] const int* routes,
                                      [[maybe_unused]] const int* counts, [[maybe_unused]] const int* tiles, [[maybe_unused]] const float* gains,
                                      [[maybe_unused]] bf16_t* out, [[maybe_unused]] int batch, [[maybe_unused]] int top_k, [[maybe_unused]] float gate_cap, [[maybe_unused]] float up_cap) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr int panel = 64, pitch = panel + 8, col_waves = features / 32, row_waves = threads / 32 / col_waves;
     constexpr int wave_rows = rows / row_waves / 16;
     __shared__ __align__(16) bf16_t ws[features][pitch], xs[rows][pitch];
@@ -967,8 +968,8 @@ __global__ void inkling2_grouped_wmma([[maybe_unused]] const bf16_t* x, [[maybe_
                     const int block = (r * row_waves + row_wave) * 16;
                     if (block >= count) continue;
                     const auto b = fragment(xs[block + lane], kk);
-                    a0[r] = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(w0, b, a0[r]);
-                    a1[r] = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(w1, b, a1[r]);
+                    a0[r] = ::shelf::gpu::wave32::wmma_bf16(w0, b, a0[r]);
+                    a1[r] = ::shelf::gpu::wave32::wmma_bf16(w1, b, a1[r]);
                 }
             }
         }
@@ -1001,8 +1002,15 @@ __global__ void inkling2_grouped_wmma([[maybe_unused]] const bf16_t* x, [[maybe_
 #endif
 }
 
-__global__ void inkling2_flash_prefill([[maybe_unused]] Attention a, [[maybe_unused]] bf16_t* out, [[maybe_unused]] int batch) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
+#if defined(SHELF_STRIX_HALO)
+// Three query heads per block, one wave per head. The default 1024-thread
+// launch bound needlessly forces the replicated WMMA operands to scratch.
+__global__ __launch_bounds__(96)
+#else
+__global__
+#endif
+void inkling2_flash_prefill([[maybe_unused]] Attention a, [[maybe_unused]] bf16_t* out, [[maybe_unused]] int batch) {
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     constexpr int heads = 3, qtile = 16, ktile = 32, dim = 128, lags = 48;
     __shared__ __align__(16) bf16_t keys[ktile][dim + 8], values[dim][ktile + 8];
     __shared__ __align__(16) bf16_t biases[heads][qtile][lags], weights[3][heads][qtile][ktile];
@@ -1055,8 +1063,8 @@ __global__ void inkling2_flash_prefill([[maybe_unused]] Attention a, [[maybe_unu
                         absrel[e] = rel[e] & 0x7fff;
                     }
                 }
-                const auto v = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(rel, r, Acc{});
-                const auto mag = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(absrel, ar, Acc{});
+                const auto v = ::shelf::gpu::wave32::wmma_bf16(rel, r, Acc{});
+                const auto mag = ::shelf::gpu::wave32::wmma_bf16(absrel, ar, Acc{});
                 #pragma unroll
                 for (int e = 0; e < 8; ++e) {
                     const int index = lag0 + l + half * 8 + e;
@@ -1088,7 +1096,7 @@ __global__ void inkling2_flash_prefill([[maybe_unused]] Attention a, [[maybe_unu
             }
             #pragma unroll
             for (int j = 0; j < ktile / 16; ++j) {
-                scores[j] = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(
+                scores[j] = ::shelf::gpu::wave32::wmma_bf16(
                     fragment(keys[j * 16 + lane], k), q, scores[j]);
             }
         }
@@ -1138,7 +1146,7 @@ __global__ void inkling2_flash_prefill([[maybe_unused]] Attention a, [[maybe_unu
                 const auto v = fragment(values[d * 16 + lane], k);
                 #pragma unroll
                 for (int term = 0; term < 3; ++term)
-                    tile = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(
+                    tile = ::shelf::gpu::wave32::wmma_bf16(
                         v, fragment(weights[term][head][lane], k), tile);
             }
             result[d] = result[d] * previous + tile * gain;

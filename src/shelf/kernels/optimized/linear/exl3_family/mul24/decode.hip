@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/fused/exl3/group_body.h>
 #include <shelf/kernels/optimized/linear/exl3_mul24.h>
 #include <shelf/kernels/optimized/linear/exl3_family/fwht.h>
@@ -128,7 +129,7 @@ __global__ void __launch_bounds__(128) __attribute__((amdgpu_waves_per_eu(kHighO
             auto mma_tile = [&](uint32_t s, const int32x2_t b) {
                 #pragma unroll
                 for (int mt = 0; mt < MT; ++mt) {
-                    acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[mt][s], true, b, acc[mt], false);
+                    acc[mt] = ::shelf::gpu::wave32::wmma_i8(afrag[mt][s], b, acc[mt]);
                 }
             };
             if constexpr (kFast5) {
@@ -196,6 +197,7 @@ __global__ void __launch_bounds__(128) __attribute__((amdgpu_waves_per_eu(kHighO
                 nxt[s][2] = kNeedW2 ? (BITS == 0 ? load_w2_dynamic(wp2, (8u + s) * kt_stride, off, rate_x2) : wp2[(8u + s) * kt_stride]) : 0u;
             }
         }
+#if !defined(__gfx1151__)
         int32x2_t afrag[MT][8];
         #pragma unroll
         for (int mt = 0; mt < MT; ++mt)
@@ -204,6 +206,7 @@ __global__ void __launch_bounds__(128) __attribute__((amdgpu_waves_per_eu(kHighO
                 afrag[mt][s] = *reinterpret_cast<const int32x2_t*>(arow[mt] + g * kBlock + s * 16u);
                 if (!arow_ok[mt]) { afrag[mt][s][0] = 0; afrag[mt][s][1] = 0; }
             }
+#endif
         int32x8_t acc[MT];
         #pragma unroll
         for (int mt = 0; mt < MT; ++mt)
@@ -269,7 +272,15 @@ __global__ void __launch_bounds__(128) __attribute__((amdgpu_waves_per_eu(kHighO
             b[1] = static_cast<int32_t>(packed[1] ^ 0x80808080u);
             #pragma unroll
             for (int mt = 0; mt < MT; ++mt) {
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[mt][s], true, b, acc[mt], false);
+#if defined(__gfx1151__)
+                // Keep the weight pipeline, not a second 8-step bank of live A registers.
+                const int32x2_t a = arow_ok[mt]
+                    ? *reinterpret_cast<const int32x2_t*>(arow[mt] + g * kBlock + s * 16u)
+                    : int32x2_t{};
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(a, b, acc[mt]);
+#else
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(afrag[mt][s], b, acc[mt]);
+#endif
             }
         }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/bf16.h>
 #include <shelf/kernels/optimized/linear/config.h>
 #include <shelf/core/memory/types.h>
@@ -80,7 +81,7 @@ __device__ __forceinline__ void gemm_bf16_exact_rows_body(
                 for (uint32_t j = 0; j < 8u; j += 2u) {
                     const short2_t w2 = short2_t{w[j], w[j + 1u]};
                     const short2_t x2 = short2_t{x[j], x[j + 1u]};
-                    acc[m] = __builtin_amdgcn_fdot2_f32_bf16(w2, x2, acc[m], false);
+                    acc[m] = ::shelf::gpu::wave32::dot_bf16(w2, x2, acc[m]);
                 }
             }
         } else {

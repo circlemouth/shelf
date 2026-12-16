@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/head_screen.h>
 #include <shelf/kernels/optimized/linear/exl3_family/fwht.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/decode.h>
@@ -18,10 +19,10 @@ namespace {
 
 using namespace exl3_detail::mul24;
 
-#if defined(__gfx1200__) || defined(__gfx1201__)
-#define SHELF_HEAD_SCREEN_GFX12 1
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
+#define SHELF_HEAD_SCREEN_WMMA 1
 #else
-#define SHELF_HEAD_SCREEN_GFX12 0
+#define SHELF_HEAD_SCREEN_WMMA 0
 #endif
 
 constexpr std::size_t kScratchAlign = 256u;
@@ -80,7 +81,7 @@ __host__ __device__ inline ScratchOffsets compute_scratch_offsets(uint32_t rows,
 }
 
 __device__ __forceinline__ void lds_sync() {
-#if SHELF_HEAD_SCREEN_GFX12
+#if defined(__gfx1200__) || defined(__gfx1201__)
     __builtin_amdgcn_fence(__ATOMIC_RELEASE, "workgroup");
     __builtin_amdgcn_s_barrier_signal(-1);
     __builtin_amdgcn_s_barrier_wait(-1);
@@ -92,7 +93,7 @@ __device__ __forceinline__ void lds_sync() {
 
 __device__ __forceinline__ uint32_t decode_exl3_q_u8(uint32_t state) {
     const uint32_t prod = __umul24(state, 0xDCD12Du);
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
     return __builtin_amdgcn_udot4(prod, 0x01010101u, 3u, false) >> 2u;
 #else
     const uint32_t b = (prod & 0xffu) + ((prod >> 8u) & 0xffu) +
@@ -473,7 +474,7 @@ typedef const __attribute__((address_space(4))) uint32_t* cu32p;
 typedef const __attribute__((address_space(4))) float* cf32p;
 
 __device__ __forceinline__ uint4 nt_load_u4(const uint4* ptr) {
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
     typedef uint32_t u32x4 __attribute__((ext_vector_type(4)));
     const u32x4 v = __builtin_nontemporal_load(reinterpret_cast<const u32x4*>(ptr));
     return make_uint4(v[0], v[1], v[2], v[3]);
@@ -483,7 +484,7 @@ __device__ __forceinline__ uint4 nt_load_u4(const uint4* ptr) {
 }
 
 __device__ __forceinline__ float fdot2_pair(uint32_t hb, uint32_t xr, float acc) {
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
     return __builtin_amdgcn_fdot2(__builtin_bit_cast(h2_t, hb), __builtin_bit_cast(h2_t, xr), acc, false);
 #else
     const h2_t a = __builtin_bit_cast(h2_t, hb);
@@ -529,7 +530,7 @@ __device__ __forceinline__ void screen_accum_group(
 #pragma unroll
             for (int r = 0; r < MR; ++r) {
                 if (static_cast<uint32_t>(r) < rows) {
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
                     const cu32p xr = (cu32p)(xh + static_cast<size_t>(r) * hidden + k0);
 #else
                     const uint32_t* xr = reinterpret_cast<const uint32_t*>(xh + static_cast<size_t>(r) * hidden + k0);
@@ -546,7 +547,7 @@ __device__ __forceinline__ void screen_accum_group(
     for (int r = 0; r < MR; ++r) {
         if (static_cast<uint32_t>(r) < rows) {
             const size_t idx = static_cast<size_t>(r) * groups + g;
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
             const float gs = (MR < 8) ? ((cf32p)gscale)[idx] : gscale[idx];
             const float gb = (MR < 8) ? ((cf32p)gbias)[idx] : gbias[idx];
 #else
@@ -679,7 +680,7 @@ __device__ __forceinline__ void screen_accum_group_bit2(
 #pragma unroll
             for (int r = 0; r < MR; ++r) {
                 if (static_cast<uint32_t>(r) < rows) {
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
                     const cu32p xr = (cu32p)(xh + static_cast<size_t>(r) * hidden + k0);
 #else
                     const uint32_t* xr = reinterpret_cast<const uint32_t*>(xh + static_cast<size_t>(r) * hidden + k0);
@@ -696,7 +697,7 @@ __device__ __forceinline__ void screen_accum_group_bit2(
     for (int r = 0; r < MR; ++r) {
         if (static_cast<uint32_t>(r) < rows) {
             const size_t idx = static_cast<size_t>(r) * groups + g;
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
             const float gs = (MR < 8) ? ((cf32p)gscale)[idx] : gscale[idx];
             const float gb = (MR < 8) ? ((cf32p)gbias)[idx] : gbias[idx];
 #else
@@ -849,7 +850,7 @@ __global__ void __launch_bounds__(256) head_screen_fwd_bit2_wmma_kernel(
         }
         const float sw = f16_bits_to_f32(scales[static_cast<size_t>(g) * vocab + j]);
 
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
         int32x8_t acc[MT];
 #pragma unroll
         for (int mt = 0; mt < MT; ++mt) acc[mt] = int32x8_t{};
@@ -889,13 +890,13 @@ __global__ void __launch_bounds__(256) head_screen_fwd_bit2_wmma_kernel(
             for (int mt = 0; mt < MT; ++mt) {
                 const uint32_t row_off = (static_cast<uint32_t>(mt) * 16u + col) * kSmStride;
                 const int32x2_t aA = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kA);
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aA, true, bA, acc[mt], false);
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(aA, bA, acc[mt]);
             }
 #pragma unroll
             for (int mt = 0; mt < MT; ++mt) {
                 const uint32_t row_off = (static_cast<uint32_t>(mt) * 16u + col) * kSmStride;
                 const int32x2_t aB = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kB);
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aB, true, bB, acc[mt], false);
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(aB, bB, acc[mt]);
             }
         }
 
@@ -1057,7 +1058,7 @@ __global__ void __launch_bounds__(256) head_screen_fwd_wmma_kernel(
         }
         const float sw = f16_bits_to_f32(scales[static_cast<size_t>(g) * vocab + j]);
 
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
         int32x8_t acc[MT];
 #pragma unroll
         for (int mt = 0; mt < MT; ++mt) acc[mt] = int32x8_t{};
@@ -1100,13 +1101,13 @@ __global__ void __launch_bounds__(256) head_screen_fwd_wmma_kernel(
             for (int mt = 0; mt < MT; ++mt) {
                 const uint32_t row_off = (static_cast<uint32_t>(mt) * 16u + col) * kSmStride;
                 const int32x2_t aA = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kA);
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aA, true, bA, acc[mt], false);
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(aA, bA, acc[mt]);
             }
 #pragma unroll
             for (int mt = 0; mt < MT; ++mt) {
                 const uint32_t row_off = (static_cast<uint32_t>(mt) * 16u + col) * kSmStride;
                 const int32x2_t aB = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kB);
-                acc[mt] = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aB, true, bB, acc[mt], false);
+                acc[mt] = ::shelf::gpu::wave32::wmma_i8(aB, bB, acc[mt]);
             }
         }
 
@@ -1745,7 +1746,7 @@ __device__ __forceinline__ void head_screen_refine_body(
     const uint32_t n_active = sh_n_active;
 
     constexpr uint32_t kWords = 48u;
-#if !SHELF_HEAD_SCREEN_GFX12
+#if !SHELF_HEAD_SCREEN_WMMA
     constexpr uint32_t kBits = 1536u;
     const uint32_t base_bit = (lane * 48u + 6u + kBits - 16u) % kBits;
     const uint32_t off = base_bit & 31u;
@@ -1758,7 +1759,7 @@ __device__ __forceinline__ void head_screen_refine_body(
     for (uint32_t base = 0u; base < n_active; base += 16u) {
         const uint32_t tile_rows = (n_active - base) < 16u ? (n_active - base) : 16u;
 
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
         const bool arow_ok = col < tile_rows;
         const uint32_t arow_idx = arow_ok ? static_cast<uint32_t>(active_rows[base + col]) : 0u;
         const int8_t* arow = codes + static_cast<size_t>(arow_idx) * code_stride + half * 8u;
@@ -1799,14 +1800,14 @@ __device__ __forceinline__ void head_screen_refine_body(
                 }
             }
             int32x8_t acc{};
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[0], true, fast_decode_tile_rate12<false, true>(cur[0], cur[1], lane), acc, false);
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[1], true, fast_decode_tile_rate12<true, true>(cur[1], cur[2], lane), acc, false);
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[2], true, fast_decode_tile_rate12<false, true>(cur[3], cur[4], lane), acc, false);
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[3], true, fast_decode_tile_rate12<true, true>(cur[4], cur[5], lane), acc, false);
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[4], true, fast_decode_tile_rate12<false, true>(cur[6], cur[7], lane), acc, false);
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[5], true, fast_decode_tile_rate12<true, true>(cur[7], cur[8], lane), acc, false);
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[6], true, fast_decode_tile_rate12<false, true>(cur[9], cur[10], lane), acc, false);
-            acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, afrag[7], true, fast_decode_tile_rate12<true, true>(cur[10], cur[11], lane), acc, false);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[0], fast_decode_tile_rate12<false, true>(cur[0], cur[1], lane), acc);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[1], fast_decode_tile_rate12<true, true>(cur[1], cur[2], lane), acc);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[2], fast_decode_tile_rate12<false, true>(cur[3], cur[4], lane), acc);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[3], fast_decode_tile_rate12<true, true>(cur[4], cur[5], lane), acc);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[4], fast_decode_tile_rate12<false, true>(cur[6], cur[7], lane), acc);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[5], fast_decode_tile_rate12<true, true>(cur[7], cur[8], lane), acc);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[6], fast_decode_tile_rate12<false, true>(cur[9], cur[10], lane), acc);
+            acc = ::shelf::gpu::wave32::wmma_i8(afrag[7], fast_decode_tile_rate12<true, true>(cur[10], cur[11], lane), acc);
             if (g + 1u < groups) {
 #pragma unroll
                 for (uint32_t w_i = 0u; w_i < 12u; ++w_i) cur[w_i] = nxt[w_i];
@@ -2487,7 +2488,7 @@ __device__ __forceinline__ void mcu_head_screen_fwd_r1_bit1_body(
                     const uint32_t k0 = g * 128u + static_cast<uint32_t>(h * 64 + q * 16);
                     const uint32_t hw = u4_lane(cur2, h * 2 + (q >> 1));
                     const uint32_t hs = (q & 1) ? ((hw >> 6u) & 0x03fc03fcu) : ((hw & 0x00ff00ffu) << 2u);
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
                     const cu32p xr = (cu32p)(xh + k0);
 #else
                     const uint32_t* xr = reinterpret_cast<const uint32_t*>(xh + k0);
@@ -2499,7 +2500,7 @@ __device__ __forceinline__ void mcu_head_screen_fwd_r1_bit1_body(
                     }
                 }
             }
-#if SHELF_HEAD_SCREEN_GFX12
+#if SHELF_HEAD_SCREEN_WMMA
             const float gs = ((cf32p)gscale)[g];
             const float gb = ((cf32p)gbias)[g];
 #else

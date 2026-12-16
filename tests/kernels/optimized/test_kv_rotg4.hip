@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/core/memory/arena.h>
 #include <shelf/core/memory/types.h>
 #include <shelf/inference/state/paged_kv_pool.h>
@@ -103,7 +104,7 @@ __global__ void rotg4_wmma_layout_test_kernel(const _Float16* a,
         bf[4u + e] = b[(hi * 4u + 8u + e) * 16u + lo];
     }
     const f32x8_t out =
-        __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(af, bf, f32x8_t{});
+        ::shelf::gpu::wave32::wmma_f16(af, bf, f32x8_t{});
 #pragma unroll
     for (uint32_t e = 0u; e < 8u; ++e) {
         c[(hi * 8u + e) * 16u + lo] = out[e];

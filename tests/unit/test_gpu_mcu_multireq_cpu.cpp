@@ -66,7 +66,8 @@ int main(int argc, char** argv) {
               mcu::mcu_batch_decode_burst_cap() == 16u, "default batch options under SHELF_MCU=0");
     setenv("SHELF_MCU_BATCH_DECODE", "1", 1);
     setenv("SHELF_MCU_BATCH_DECODE_MIN_ROWS", "1", 1);
-    ctx.check(mcu::mcu_batch_decode_enabled() && mcu::mcu_batch_decode_min_rows() == 1u,
+    ctx.check(mcu::mcu_batch_decode_enabled() == mcu::kMcuImagesBuilt &&
+                  mcu::mcu_batch_decode_min_rows() == 1u,
               "explicit single request");
     unsetenv("SHELF_MCU");
     for (uint32_t n = 1u; n <= 32u; ++n) {

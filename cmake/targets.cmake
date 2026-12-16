@@ -44,6 +44,7 @@ add_library(shelf_gpu STATIC
     src/shelf/core/gpu/staged_upload.cpp
     src/shelf/core/gpu/debug_ring.hip
     src/shelf/core/memory/arena.hip
+    src/shelf/core/memory/arena_budget.cpp
     src/shelf/core/memory/gpu_memory_manager.hip
 )
 target_compile_features(shelf_gpu PRIVATE cxx_std_20)
@@ -248,11 +249,6 @@ set(SHELF_FUSED_KERNEL_SOURCES
     src/shelf/kernels/fused/kv_append_rotg4.hip
     src/shelf/kernels/fused/moe/combine.hip
     src/shelf/kernels/fused/moe/persistent_m1.hip
-    src/shelf/kernels/fused/plamo3/megakernel.hip
-    src/shelf/kernels/fused/qwen4_35b/megakernel.hip
-    src/shelf/kernels/fused/qwen4_35b/verify_megakernel.hip
-    src/shelf/kernels/fused/qwen4_flashnext/megakernel.hip
-    src/shelf/kernels/fused/qwen4_flashnext/verify_megakernel.hip
     src/shelf/kernels/fused/hunyuan_dense/decode.hip
     src/shelf/kernels/fused/moe/router.hip
     src/shelf/kernels/fused/ple_conv.hip
@@ -263,6 +259,20 @@ set(SHELF_FUSED_KERNEL_SOURCES
     src/shelf/kernels/fused/silu_scale.hip
     src/shelf/kernels/fused/tp_combine.hip
 )
+
+# These five persistent grids require gfx12 and assume >= 32 WGPs.  Keep the
+# dispatcher ABI, not unusable code objects, in the smaller APU build.
+if(SHELF_STRIX_HALO)
+    list(APPEND SHELF_FUSED_KERNEL_SOURCES src/shelf/kernels/fused/strix_no_megakernel.cpp)
+else()
+    list(APPEND SHELF_FUSED_KERNEL_SOURCES
+        src/shelf/kernels/fused/plamo3/megakernel.hip
+        src/shelf/kernels/fused/qwen4_35b/megakernel.hip
+        src/shelf/kernels/fused/qwen4_35b/verify_megakernel.hip
+        src/shelf/kernels/fused/qwen4_flashnext/megakernel.hip
+        src/shelf/kernels/fused/qwen4_flashnext/verify_megakernel.hip
+    )
+endif()
 
 add_library(shelf_kernels_fused STATIC ${SHELF_FUSED_KERNEL_SOURCES})
 target_compile_features(shelf_kernels_fused PRIVATE cxx_std_20)

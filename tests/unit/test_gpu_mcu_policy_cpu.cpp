@@ -298,6 +298,16 @@ mcu::McuHardwareContext make_hw(
 }
 
 void test_mcu_policy_matrix(shelf_test::TestContext& ctx) {
+    for (const char* master : {"auto", "0", "1"}) {
+        const mcu::McuPolicyEnvInputs env{master, "2", "1", "1", "1"};
+        const auto hw = make_hw("gfx1151:xnack-", gpu::DisplayOutputState::Headless);
+        const auto res = mcu::resolve_mcu_policy(env, hw);
+        ctx.check(!res.master_enabled && res.mcu_mtp_mode == 0u && !res.mcu_batch_decode &&
+                      !res.mcu_shared_wgp && !res.mcu_batch_mtp,
+                  "gfx1151 cannot enable RDNA4 workers even via individual opt-in");
+    }
+
+
     // 1. SHELF_MCU=auto (and unset) x {Headless, ConnectedDisplay, Unknown} x {gfx1201, gfx1200, gfx1030}
     for (const auto& master_opt : std::vector<std::optional<std::string>>{
              std::nullopt, std::string(""), std::string("auto"), std::string("AUTO")}) {
@@ -608,15 +618,20 @@ void test_runtime_env_wrappers_cpu_only(shelf_test::TestContext& ctx) {
     // Explicit individual opt-in under SHELF_MCU=0
     setenv("SHELF_MCU", "0", 1);
     setenv("SHELF_MCU_MTP", "1", 1);
-    ctx.check(mcu::mcu_mtp_resolved_mode() == 1u, "explicit SHELF_MCU_MTP=1 -> 1");
+    ctx.check(mcu::mcu_mtp_resolved_mode() == (mcu::kMcuImagesBuilt ? 1u : 0u),
+              "MTP=1 requires worker images");
     setenv("SHELF_MCU_MTP", "2", 1);
-    ctx.check(mcu::mcu_mtp_resolved_mode() == 2u, "explicit SHELF_MCU_MTP=2 -> 2");
+    ctx.check(mcu::mcu_mtp_resolved_mode() == (mcu::kMcuImagesBuilt ? 2u : 0u),
+              "MTP=2 requires worker images");
     setenv("SHELF_MCU_BATCH_DECODE", "1", 1);
-    ctx.check(mcu::mcu_batch_decode_enabled(), "explicit SHELF_MCU_BATCH_DECODE=1 -> true");
+    ctx.check(mcu::mcu_batch_decode_enabled() == mcu::kMcuImagesBuilt,
+              "BATCH_DECODE opt-in requires worker images");
     setenv("SHELF_MCU_SHARED_WGP", "1", 1);
-    ctx.check(mcu::gpu_mcu_shared_wgp_env_enabled(), "explicit SHELF_MCU_SHARED_WGP=1 -> true");
+    ctx.check(mcu::gpu_mcu_shared_wgp_env_enabled() == mcu::kMcuImagesBuilt,
+              "SHARED_WGP opt-in requires worker images");
     setenv("SHELF_MCU_BATCH_MTP", "1", 1);
-    ctx.check(mcu::mcu_batch_mtp_resolved_enabled(), "explicit SHELF_MCU_BATCH_MTP=1 -> true");
+    ctx.check(mcu::mcu_batch_mtp_resolved_enabled() == mcu::kMcuImagesBuilt,
+              "BATCH_MTP opt-in requires worker images");
 
     // Invalid SHELF_MCU safely falls back to OFF when individual vars are unset.
     setenv("SHELF_MCU", "invalid_value", 1);

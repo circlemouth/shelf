@@ -4,6 +4,7 @@
 #include "suite_spec.h"
 
 #include <shelf/core/memory/arena.h>
+#include <shelf/core/memory/arena_budget.h>
 #include <shelf/engine/compute_session.h>
 #include <shelf/engine/serve.h>
 #include <shelf/io/token_ids.h>
@@ -828,7 +829,6 @@ int run_single_gpu_standard_suite(const SuiteOptions& opts,
     }
 
     std::size_t arena_bytes = 0;
-    const std::size_t margin = 820ull * 1024ull * 1024ull;
     if (opts.arena_auto) {
         std::size_t free_bytes = 0;
         std::size_t total_bytes = 0;
@@ -837,7 +837,7 @@ int run_single_gpu_standard_suite(const SuiteOptions& opts,
             error = std::string("hipMemGetInfo failed: ") + hipGetErrorString(hip_err);
             return 1;
         }
-        arena_bytes = free_bytes > margin ? free_bytes - margin : free_bytes / 2u;
+        arena_bytes = shelf::gpu::automatic_arena_bytes(free_bytes);
         if (arena_bytes == 0) {
             error = "no VRAM available for the arena";
             return 1;

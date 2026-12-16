@@ -440,7 +440,12 @@ void test_codec() {
 extern "C" {
 hipError_t hipGetDeviceCount(int* count) { *count = 1; return fail_device ? hipErrorUnknown : hipSuccess; }
 hipError_t hipGetDevicePropertiesR0600(hipDeviceProp_t* props, int) {
+#if defined(SHELF_STRIX_HALO)
+    std::strcpy(props->gcnArchName, "gfx1151");
+    props->warpSize = 32;
+#else
     std::strcpy(props->gcnArchName, "gfx1201");
+#endif
     return hipSuccess;
 }
 hipError_t hipGetDevice(int* device) { *device = 0; return hipSuccess; }

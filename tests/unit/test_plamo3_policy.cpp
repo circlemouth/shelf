@@ -15,7 +15,12 @@
 extern "C" hipError_t hipGetDeviceCount(int* count) { *count = 1; return hipSuccess; }
 extern "C" hipError_t hipGetDevice(int* device) { *device = 0; return hipSuccess; }
 extern "C" hipError_t hipGetDevicePropertiesR0600(hipDeviceProp_tR0600* props, int) {
+#if defined(SHELF_STRIX_HALO)
+    std::strcpy(props->gcnArchName, "gfx1151");
+    props->warpSize = 32;
+#else
     std::strcpy(props->gcnArchName, "gfx1201");
+#endif
     return hipSuccess;
 }
 extern "C" hipError_t hipMalloc(void** ptr, std::size_t size) {

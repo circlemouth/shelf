@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/models/inkling2/decode_ops.h>
 
 namespace shelf::inkling2::decode_ops {
@@ -612,8 +613,8 @@ __global__ __launch_bounds__(256) void inkling2_dec_router(Router r) {
 }
 
 __device__ float2 fast_e4m3_pair([[maybe_unused]] unsigned code) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
-    const auto pair = __builtin_amdgcn_cvt_pk_f32_fp8(code, false);
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
+    const auto pair = ::shelf::gpu::wave32::unpack_fp8(code, false);
     return make_float2(pair[0], pair[1]);
 #else
     return make_float2(0.f, 0.f);
@@ -621,7 +622,7 @@ __device__ float2 fast_e4m3_pair([[maybe_unused]] unsigned code) {
 }
 
 __device__ float fdot2(unsigned a, unsigned b, float acc) {
-    return __builtin_amdgcn_fdot2_f32_bf16(__builtin_bit_cast(Short2, a), __builtin_bit_cast(Short2, b), acc, false);
+    return ::shelf::gpu::wave32::dot_bf16(__builtin_bit_cast(Short2, a), __builtin_bit_cast(Short2, b), acc);
 }
 
 __device__ void fill_table(unsigned* table) {
@@ -666,6 +667,14 @@ template <int lanes, int iterations>
 __device__ float nvfp4_row(const std::uint8_t* codes, const std::uint8_t* scales, const bf16_t* x,
                            const unsigned* table, int sub) {
     constexpr int chunk_bytes = 16, stride = lanes * chunk_bytes;
+#if defined(__gfx1151__)
+    // Avoid keeping the entire gate and up rows live while emulating BF16 dots.
+    float acc = 0.f;
+    #pragma unroll 2
+    for (int it = 0; it < iterations; ++it) {
+        const uint4 codes4 = *reinterpret_cast<const uint4*>(codes + it * stride + sub * chunk_bytes);
+        const unsigned scales2 = *reinterpret_cast<const std::uint16_t*>(scales + it * (stride / 8) + sub * 2);
+#else
     uint4 code[iterations];
     unsigned scale[iterations];
     #pragma unroll
@@ -676,19 +685,22 @@ __device__ float nvfp4_row(const std::uint8_t* codes, const std::uint8_t* scales
     float acc = 0.f;
     #pragma unroll
     for (int it = 0; it < iterations; ++it) {
+        const uint4 codes4 = code[it];
+        const unsigned scales2 = scale[it];
+#endif
         const bf16_t* xp = x + (it * stride + sub * chunk_bytes) * 2;
         uint4 xv[4];
         #pragma unroll
         for (int q = 0; q < 4; ++q) xv[q] = *reinterpret_cast<const uint4*>(xp + q * 8);
-        acc += chunk_dot(code[it], xv, table, scale[it]);
+        acc += chunk_dot(codes4, xv, table, scales2);
     }
     return lane_sum<lanes>(acc);
 }
 
 template <bool upper>
 __device__ unsigned bf16_pair([[maybe_unused]] unsigned code) {
-#if defined(__gfx1200__) || defined(__gfx1201__)
-    const auto pair = __builtin_amdgcn_cvt_pk_f32_fp8(code, upper);
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
+    const auto pair = ::shelf::gpu::wave32::unpack_fp8(code, upper);
     return (__float_as_uint(pair[0]) >> 16) | (__float_as_uint(pair[1]) & 0xffff0000u);
 #else
     return 0;

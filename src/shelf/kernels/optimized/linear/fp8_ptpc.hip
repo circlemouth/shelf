@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/fp8_ptpc.h>
 
 #include <shelf/core/memory/types.h>
@@ -30,13 +31,13 @@ constexpr uint32_t kThreadsPerBlock = 32u;
 
 #define FP8_PTPC_WMM4(c, al, ah, wl, wh)                                       \
     do {                                                                        \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(               \
             int32x2_t{(al)[0], (al)[1]}, int32x2_t{(wl)[0], (wl)[1]}, c);       \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(               \
             int32x2_t{(al)[2], (al)[3]}, int32x2_t{(wl)[2], (wl)[3]}, c);       \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(               \
             int32x2_t{(ah)[0], (ah)[1]}, int32x2_t{(wh)[0], (wh)[1]}, c);       \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(               \
             int32x2_t{(ah)[2], (ah)[3]}, int32x2_t{(wh)[2], (wh)[3]}, c);       \
     } while (0)
 

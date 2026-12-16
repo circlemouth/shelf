@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/attention/paged_attention.h>
 #include <shelf/kernels/optimized/detail/attention_paged_common.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
@@ -68,7 +69,7 @@ __device__ __forceinline__ wbf8_t frag_kn(
 }
 
 __device__ __forceinline__ wf8_t wmma_bf16(wbf8_t a, wbf8_t b, wf8_t c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_bf16(a, b, c);
 }
 
 __device__ __forceinline__ float group_max8(float x) {
@@ -879,7 +880,7 @@ __device__ __forceinline__ i32x2_t frag_kn_fp8(
 }
 
 __device__ __forceinline__ wf8_t wmma_fp8(i32x2_t a, i32x2_t b, wf8_t c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_fp8(a, b, c);
 }
 
 

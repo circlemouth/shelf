@@ -25,14 +25,16 @@ Result<ScopedDevice> ScopedDevice::create(int target_device) {
             __LINE__);
     }
 
-    if (!is_rdna4(static_cast<uint32_t>(target_device))) {
-        hipDeviceProp_t props{};
-        const char* name = (hipGetDeviceProperties(&props, target_device) == hipSuccess)
-            ? props.gcnArchName
-            : "unknown";
+    hipDeviceProp_t props{};
+    const auto query = hipGetDeviceProperties(&props, target_device);
+    if (query != hipSuccess) {
+        return Status::hip_error("hipGetDeviceProperties", hipGetErrorString(query), __FILE__, __LINE__);
+    }
+    if (!supports_compute(props)) {
         return Status::invalid_argument(
-            ("Shelf requires RDNA4 (gfx1201 / experimental gfx1200); device "
-             + std::to_string(target_device) + " is " + name).c_str(),
+            (std::string("Shelf requires ") + compute_target() + "; device "
+             + std::to_string(target_device) + " is " + props.gcnArchName
+             + " wave" + std::to_string(props.warpSize)).c_str(),
             __FILE__,
             __LINE__);
     }

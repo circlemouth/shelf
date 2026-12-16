@@ -409,7 +409,7 @@ void run_workspace_chain_test() {
 }
 
 void run_prefill_quant_down_fusion_test() {
-    if (!shelf::kernel::detail::device_supports_gfx12_wmma()) return;
+    if (!shelf::kernel::detail::device_supports_shelf_wmma()) return;
     constexpr uint32_t kHc = 4u;
     constexpr uint32_t kHidden = 2048u;
     constexpr uint32_t kWidth = kHc * kHidden;
@@ -656,7 +656,7 @@ void run_prefill_quant_down_fusion_test() {
 }
 
 void run_prefill_full_hc_chain_fusion_test() {
-    if (!shelf::kernel::detail::device_supports_gfx12_wmma()) return;
+    if (!shelf::kernel::detail::device_supports_shelf_wmma()) return;
     constexpr uint32_t kHc = 4u;
     constexpr uint32_t kHidden = 2048u;
     constexpr uint32_t kWidth = kHc * kHidden;

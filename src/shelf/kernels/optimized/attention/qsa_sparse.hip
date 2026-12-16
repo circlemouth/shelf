@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/attention/qsa_sparse.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
 #include <shelf/kernels/optimized/detail/device_arch.h>
@@ -123,11 +124,11 @@ struct QsaKVReader<KVCacheDType::FP8_E4M3> {
     __device__ __forceinline__ static void values(const Block& raw, uint32_t c,
                                                   float (&x)[kDimsPerLane]) {
         const uint2 packed = raw.code[c];
-#if defined(__gfx1200__) || defined(__gfx1201__)
-        const auto lo0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(packed.x), false);
-        const auto hi0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(packed.x), true);
-        const auto lo1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(packed.y), false);
-        const auto hi1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(packed.y), true);
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
+        const auto lo0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(packed.x), false);
+        const auto hi0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(packed.x), true);
+        const auto lo1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(packed.y), false);
+        const auto hi1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(packed.y), true);
         x[0] = lo0[0];
         x[1] = lo0[1];
         x[2] = hi0[0];
@@ -622,7 +623,7 @@ __global__ __launch_bounds__(kThreads<QPerKv>) void qsa_sparse_attention_kernel(
         threadIdx.x, threadIdx.y, kSplit ? blockIdx.x : 0u, blockIdx.y, blockIdx.z);
 }
 
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
 
 using wf8_t = float __attribute__((ext_vector_type(8)));
 using wh8_t = _Float16 __attribute__((ext_vector_type(8)));
@@ -670,7 +671,7 @@ __device__ __forceinline__ uint32_t wmma_sel4(uint32_t idx, uint32_t v0, uint32_
 }
 
 __device__ __forceinline__ wf8_t wmma_f16_16x16x16(wh8_t a, wh8_t b, wf8_t c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_f16(a, b, c);
 }
 
 __device__ __forceinline__ uint16_t wmma_f32_to_f16_bits(float x) {
@@ -846,10 +847,10 @@ __device__ __forceinline__ void wmma_decode_v8_f32_exact(
             (static_cast<std::size_t>(phys) * a.page_tokens + off_c) * a.kv_heads + h_kv;
         const uint2 raw = *reinterpret_cast<const uint2*>(v_pool_layer + elem);
         const float sc = v_scale_layer[sc_idx];
-        const auto lo0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.x), false);
-        const auto hi0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.x), true);
-        const auto lo1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.y), false);
-        const auto hi1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.y), true);
+        const auto lo0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.x), false);
+        const auto hi0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.x), true);
+        const auto lo1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.y), false);
+        const auto hi1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.y), true);
         out[0] = lo0[0] * sc;
         out[1] = lo0[1] * sc;
         out[2] = hi0[0] * sc;
@@ -911,10 +912,10 @@ __device__ __forceinline__ void wmma_store_sv_octet_fp8(
     uint16_t* __restrict__ dst_oct, uint32_t kp,
     uint2 r0, uint2 r1, float sc0, float sc1, bool v0_ok, bool v1_ok, uint32_t& nf_bits) {
     auto emit4 = [&](uint32_t base_d, uint32_t w0, uint32_t w1) {
-        const auto a_lo = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w0), false);
-        const auto a_hi = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w0), true);
-        const auto b_lo = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w1), false);
-        const auto b_hi = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w1), true);
+        const auto a_lo = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w0), false);
+        const auto a_hi = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w0), true);
+        const auto b_lo = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w1), false);
+        const auto b_hi = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w1), true);
         const uint32_t p0 = wmma_pack_f32x2_f16(v0_ok ? a_lo[0] * sc0 : 0.0f,
                                                 v1_ok ? b_lo[0] * sc1 : 0.0f);
         const uint32_t p1 = wmma_pack_f32x2_f16(v0_ok ? a_lo[1] * sc0 : 0.0f,
@@ -1147,10 +1148,10 @@ __device__ __forceinline__ void wmma_exact_f32_fallback(
                             a.kv_heads + h_kv;
                     const uint2 raw = *reinterpret_cast<const uint2*>(k_pool_layer + elem);
                     const float sc = k_scale_layer[sc_idx];
-                    const auto lo0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.x), false);
-                    const auto hi0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.x), true);
-                    const auto lo1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.y), false);
-                    const auto hi1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.y), true);
+                    const auto lo0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.x), false);
+                    const auto hi0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.x), true);
+                    const auto lo1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.y), false);
+                    const auto hi1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.y), true);
                     kx[0] = lo0[0] * sc; kx[1] = lo0[1] * sc;
                     kx[2] = hi0[0] * sc; kx[3] = hi0[1] * sc;
                     kx[4] = lo1[0] * sc; kx[5] = lo1[1] * sc;
@@ -1229,7 +1230,7 @@ __global__ __launch_bounds__(32u, 1u) void qsa_sparse_prefill_wmma_kernel(
     const int32_t* __restrict__ union_len_filter = nullptr,
     const uint32_t* __restrict__ any_ov_fallback = nullptr,
     RotG4TierView tier = {}) {
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
     if constexpr (DType == KVCacheDType::ROTG4) a.layer = 0u;
     if (any_ov_fallback != nullptr && *any_ov_fallback == 0u) return;
     __shared__ WmmaPrefillShared<DType, QPerKv, kDense> s;
@@ -1314,7 +1315,15 @@ __global__ __launch_bounds__(32u, 1u) void qsa_sparse_prefill_wmma_kernel(
         wf8_t o0 = wf8_t{}, o1 = wf8_t{}, o2 = wf8_t{}, o3 = wf8_t{};
         wf8_t o4 = wf8_t{}, o5 = wf8_t{}, o6 = wf8_t{}, o7 = wf8_t{};
         wf8_t o8 = wf8_t{}, o9 = wf8_t{}, o10 = wf8_t{}, o11 = wf8_t{};
+#if defined(__gfx1151__)
+        // Each lane owns one extra output tile in LDS; no cross-lane reads.
+        wf8_t o12{}, o13{}, o14{};
+        __shared__ wf8_t parked[32];
+        wf8_t& o15 = parked[lane];
+        o15 = wf8_t{};
+#else
         wf8_t o12 = wf8_t{}, o13 = wf8_t{}, o14 = wf8_t{}, o15 = wf8_t{};
+#endif
         float m_ref = -INFINITY;
         float l_acc = 0.0f;
 
@@ -1669,10 +1678,10 @@ __global__ __launch_bounds__(32u, 1u) void qsa_sparse_prefill_wmma_kernel(
                     const uint8_t* k_tok_ptr = k_layer + elem;
                     k_svec_me = scale_log2e * k_scale_layer[sc_idx];
                     auto cvt_u2 = [](uint32_t w0, uint32_t w1) -> wh8_t {
-                        const auto a0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w0), false);
-                        const auto a1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w0), true);
-                        const auto b0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w1), false);
-                        const auto b1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(w1), true);
+                        const auto a0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w0), false);
+                        const auto a1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w0), true);
+                        const auto b0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w1), false);
+                        const auto b1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(w1), true);
                         uint4 u;
                         u.x = wmma_pack_f32x2_f16(a0[0], a0[1]);
                         u.y = wmma_pack_f32x2_f16(a1[0], a1[1]);
@@ -2042,12 +2051,12 @@ __global__ __launch_bounds__(32u, 1u) void qsa_sparse_prefill_wmma_kernel(
 #endif
 }
 
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
 
 using wb8_t = short __attribute__((ext_vector_type(8)));
 
 __device__ __forceinline__ wf8_t wmma_bf16_16x16x16(wb8_t a, wb8_t b, wf8_t c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_bf16(a, b, c);
 }
 
 __device__ __forceinline__ wb8_t wmma_u4_as_wb8(uint4 u) {
@@ -2194,7 +2203,7 @@ __global__ __launch_bounds__(256u, 2u) void qsa_sparse_union8_build_kernel(
     uint8_t* __restrict__ union_mask,
     int32_t* __restrict__ union_len,
     uint32_t* __restrict__ any_fallback) {
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
     constexpr uint32_t kHT = 4096u;
     __shared__ uint32_t ht_blk[kHT];
     __shared__ uint32_t ht_msk[kHT / 4u];
@@ -2434,7 +2443,7 @@ __global__ __launch_bounds__(256u, 2u) void qsa_sparse_union8_prep_q_rotg4_kerne
     uint32_t k_bits,
     uint16_t* __restrict__ q_rot,
     uint8_t* __restrict__ q_nf) {
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
     const uint32_t row = blockIdx.x;
     if (row >= rows) return;
     const uint32_t tid = threadIdx.x;
@@ -2518,7 +2527,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
     uint32_t* __restrict__ any_fallback,
     RotG4TierView tier = {}) {
     if constexpr (DType == KVCacheDType::ROTG4) a.layer = 0u;
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
     static_assert(QPerKv <= 8u, "Union8 requires QPerKv <= 8");
     __shared__ Union8Shared<DType> s;
 
@@ -2581,9 +2590,20 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
         }
     }
 
+#if defined(__gfx1151__)
+    // Stage two of 16 output tiles (8 KiB per CTA) in LDS. Each thread
+    // accesses its own slots. The fully unrolled dt is compile-time known.
+    __shared__ wf8_t parked[2][128];
+    wf8_t O_acc[14];
+    auto acc_at = [&](uint32_t dt) -> wf8_t& {
+        return dt >= 14u ? parked[dt - 14u][tid] : O_acc[dt];
+    };
+#else
     wf8_t O_acc[16];
+    auto acc_at = [&](uint32_t dt) -> wf8_t& { return O_acc[dt]; };
+#endif
 #pragma unroll
-    for (uint32_t dt = 0u; dt < 16u; ++dt) O_acc[dt] = wf8_t{};
+    for (uint32_t dt = 0u; dt < 16u; ++dt) acc_at(dt) = wf8_t{};
     float m_run = -INFINITY;
     float l_run = 0.0f;
 
@@ -2938,7 +2958,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
                 if (__any(need_grow)) {
                     const wf8_t av = {alpha, alpha, alpha, alpha, alpha, alpha, alpha, alpha};
 #pragma unroll
-                    for (uint32_t dt = 0u; dt < 16u; ++dt) O_acc[dt] *= av;
+                    for (uint32_t dt = 0u; dt < 16u; ++dt) acc_at(dt) *= av;
                 }
                 float psum = 0.0f;
 #pragma unroll
@@ -3070,7 +3090,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
 #pragma unroll
                 for (uint32_t dt = 0u; dt < 16u; ++dt) {
                     const wh8_t nxt = (dt < 15u) ? load_sv(dt + 1u, 0u) : vf;
-                    O_acc[dt] = wmma_f16_16x16x16(vf, pf0, O_acc[dt]);
+                    acc_at(dt) = wmma_f16_16x16x16(vf, pf0, acc_at(dt));
                     vf = nxt;
                 }
             }
@@ -3079,7 +3099,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
 #pragma unroll
                 for (uint32_t dt = 0u; dt < 16u; ++dt) {
                     const wh8_t nxt = (dt < 15u) ? load_sv(dt + 1u, 1u) : vf;
-                    O_acc[dt] = wmma_f16_16x16x16(vf, pf1, O_acc[dt]);
+                    acc_at(dt) = wmma_f16_16x16x16(vf, pf1, acc_at(dt));
                     vf = nxt;
                 }
             }
@@ -3131,10 +3151,10 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
                         const float sc = sc_l[sc_idx];
                         if (!isfinite(sc)) nf_bits = 1u;
                         const float mul = is_v ? sc : 1.0f;
-                        const auto lo0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.x), false);
-                        const auto hi0 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.x), true);
-                        const auto lo1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.y), false);
-                        const auto hi1 = __builtin_amdgcn_cvt_pk_f32_fp8(static_cast<int>(raw.y), true);
+                        const auto lo0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.x), false);
+                        const auto hi0 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.x), true);
+                        const auto lo1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.y), false);
+                        const auto hi1 = ::shelf::gpu::wave32::unpack_fp8(static_cast<int>(raw.y), true);
                         dst[r] = make_uint4(
                             wmma_pack_f32x2_bf16(lo0[0] * mul, lo0[1] * mul),
                             wmma_pack_f32x2_bf16(hi0[0] * mul, hi0[1] * mul),
@@ -3286,7 +3306,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
                 if (__any(need_grow)) {
                     const wf8_t av = {alpha, alpha, alpha, alpha, alpha, alpha, alpha, alpha};
 #pragma unroll
-                    for (uint32_t dt = 0u; dt < 16u; ++dt) O_acc[dt] *= av;
+                    for (uint32_t dt = 0u; dt < 16u; ++dt) acc_at(dt) *= av;
                 }
 
                 float psum = 0.0f;
@@ -3326,7 +3346,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
 #pragma unroll
                 for (uint32_t dt = 0u; dt < 16u; ++dt) {
                     const wb8_t nxt = (dt < 15u) ? load_sv(dt + 1u, 0u) : vf;
-                    O_acc[dt] = wmma_bf16_16x16x16(vf, pf0, O_acc[dt]);
+                    acc_at(dt) = wmma_bf16_16x16x16(vf, pf0, acc_at(dt));
                     vf = nxt;
                 }
             }
@@ -3335,7 +3355,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
 #pragma unroll
                 for (uint32_t dt = 0u; dt < 16u; ++dt) {
                     const wb8_t nxt = (dt < 15u) ? load_sv(dt + 1u, 1u) : vf;
-                    O_acc[dt] = wmma_bf16_16x16x16(vf, pf1, O_acc[dt]);
+                    acc_at(dt) = wmma_bf16_16x16x16(vf, pf1, acc_at(dt));
                     vf = nxt;
                 }
             }
@@ -3379,7 +3399,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
             if (lo == m) {
                 float* dst_s = &s.u.out_stage[wave][0];
 #pragma unroll
-                for (uint32_t dt = 0u; dt < 16u; ++dt) store_tile_f32(dst_s, dt, O_acc[dt]);
+                for (uint32_t dt = 0u; dt < 16u; ++dt) store_tile_f32(dst_s, dt, acc_at(dt));
             }
             wmma_wave_lds_fence();
             float ov[8];
@@ -3405,7 +3425,7 @@ __global__ __launch_bounds__(128u, 3u) void qsa_sparse_union8_wmma_kernel(
                              static_cast<std::size_t>(my_q) * a.output_row_stride +
                              static_cast<std::size_t>(head) * kD;
 #pragma unroll
-            for (uint32_t dt = 0u; dt < 16u; ++dt) store_tile_f32(dst_row, dt, O_acc[dt]);
+            for (uint32_t dt = 0u; dt < 16u; ++dt) store_tile_f32(dst_row, dt, acc_at(dt));
         }
     }
 #else
@@ -3450,7 +3470,7 @@ __global__ __launch_bounds__(32u, 1u) void qsa_sparse_union8_fallback_kernel(
     const uint32_t* __restrict__ any_fallback,
     RotG4TierView tier = {}) {
     if constexpr (DType == KVCacheDType::ROTG4) a.layer = 0u;
-#if defined(__gfx1201__) || defined(__gfx1200__)
+#if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1151__)
     if (any_fallback[1] == 0u) return;
     const uint32_t row = blockIdx.x;
     const uint32_t h_kv = blockIdx.y;
@@ -3756,7 +3776,7 @@ hipError_t launch_qsa_sparse_prefill_wmma_typed(
     if (common.tree_anc_offsets != nullptr) return hipErrorInvalidValue;
     const RotG4TierView tier{
         dense.k_host_pool, dense.v_host_pool, dense.vram_num_pages, dense.host_num_pages};
-    if (!detail::device_supports_gfx12_wmma()) {
+    if (!detail::device_supports_shelf_wmma()) {
         const dim3 grid(1u, common.kv_heads, common.rows);
         const dim3 block(32u, kWarps<QPerKv>);
         if (use_dense) {
@@ -3857,7 +3877,7 @@ hipError_t launch_qsa_sparse_attention_typed(
     if (common.tree_anc_offsets != nullptr) return hipErrorInvalidValue;
 
     if (splits == 1u && common.rows >= kQsaSparseWmmaPrefillMinRows &&
-        detail::device_supports_gfx12_wmma()) {
+        detail::device_supports_shelf_wmma()) {
         if (use_dense) {
             hipError_t uerr = hipSuccess;
             if (try_launch_qsa_sparse_union8_wmma<DType, QPerKv>(

@@ -78,8 +78,8 @@ Result<ModelWeights> ModelWeights::load(const std::string& dir, gpu::GpuArena& a
     hipDeviceProp_t props{};
     auto device_status = hip_status(hipGetDeviceProperties(&props, arena.device()), "inkling2 GPU properties");
     if (!device_status.ok()) return device_status;
-    if (!gpu::is_rdna4_arch_name(props.gcnArchName))
-        return Status::unsupported("inkling2: requires RDNA4 (gfx1201 / gfx1200)", __FILE__, __LINE__);
+    if (!gpu::supports_compute(props))
+        return Status::unsupported("inkling2: incompatible GPU for this Shelf build", __FILE__, __LINE__);
     auto kernels = hip_status(gpu_ops::prepare(), "inkling2 prepare kernels");
     if (!kernels.ok()) return kernels;
     const std::string root = "model.llm.";

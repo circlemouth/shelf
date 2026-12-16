@@ -132,7 +132,11 @@ bool parse_u64(const char* s, uint64_t& out) {
 void compute_usage(const char* prog) {
     printf("usage: %s [options]\n", prog);
     printf("\nShelf inference runtime for Qwen 3.5 dense and grouped-expert models"
+#if defined(SHELF_STRIX_HALO)
+           " on AMD Strix Halo (gfx1151, wave32)\n");
+#else
            " on AMD RDNA4\n");
+#endif
     printf("options:\n");
     printf("  --model-dir PATH       BF16 or quantized model directory (auto-detected via\n");
     printf("                         shelf_quantization.json) (required)\n");

@@ -1625,7 +1625,7 @@ Result<OptimizedLaunchResult> try_launch_linear_int8_w32(
     void* out_ptr = static_cast<uint8_t*>(outv.ptr) +
                     static_cast<std::size_t>(e.output_col_offset) * out_elem_bytes;
     if (e.prefill_w8a8 && out_bf16 && rows > ::shelf::kernel::kBf16GemmExactRowsKernelMax &&
-        ::shelf::kernel::detail::device_supports_gfx12_wmma() &&
+        ::shelf::kernel::detail::device_supports_shelf_wmma() &&
         (reinterpret_cast<uintptr_t>(inv.ptr) & 15u) == 0u && (inv.row_stride & 7u) == 0u &&
         (reinterpret_cast<uintptr_t>(e.payload.block.codes) & 15u) == 0u) {
         const uint64_t codes_bytes = (static_cast<uint64_t>(rows) * e.cols + 255ull) & ~255ull;

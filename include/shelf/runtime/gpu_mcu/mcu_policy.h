@@ -10,6 +10,13 @@
 
 namespace shelf::runtime::gpu_mcu {
 
+// HIP fallback builds cannot opt in to a worker image they do not ship.
+#if defined(SHELF_STRIX_HALO)
+inline constexpr bool kMcuImagesBuilt = false;
+#else
+inline constexpr bool kMcuImagesBuilt = true;
+#endif
+
 enum class McuMasterMode : uint8_t {
     Auto = 0,
     On = 1,
@@ -62,7 +69,7 @@ McuMasterMode parse_mcu_master_mode(
 
 // Pure policy resolver (no getenv, no HIP, no filesystem I/O).
 // Precedence: explicit non-empty individual env vars override the resolved `SHELF_MCU`
-// master default for that specific feature.
+// master default for that specific feature, except on gfx1151 (no worker images).
 McuPolicyResolution resolve_mcu_policy(
     const McuPolicyEnvInputs& env,
     const McuHardwareContext& hw) noexcept;

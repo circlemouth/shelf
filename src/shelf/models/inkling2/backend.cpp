@@ -174,8 +174,8 @@ Result<std::unique_ptr<runtime::IInferenceBackend>> create_inkling2_backend(
         return Status::hip_error("inkling2: inspect GPU 0", hipGetErrorString(check),
                                  __FILE__, __LINE__);
     }
-    if (!gpu::is_rdna4_arch_name(props.gcnArchName)) {
-        return Status::unsupported("inkling2: GPU 0 must be RDNA4 (gfx1201 / gfx1200)", __FILE__, __LINE__);
+    if (!gpu::supports_compute(props)) {
+        return Status::unsupported("inkling2: incompatible GPU for this Shelf build", __FILE__, __LINE__);
     }
     if (arena_bytes > free_bytes) {
         return Status::insufficient_memory("inkling2: arena exceeds free VRAM", __FILE__, __LINE__);

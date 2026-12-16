@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/fused/exl3/grouped.h>
 #include <shelf/kernels/fused/moe/router.h>
 #include <shelf/kernels/optimized/detail/device_arch.h>
@@ -45,8 +46,8 @@ struct TrellisWords {
 };
 
 __device__ __forceinline__ int32x8_t exl3_wmma_iu8(int32x2_t a, int32x2_t b, int32x8_t c) {
-#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1200__) || defined(__gfx1201__)
-    return __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, a, true, b, c, false);
+#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
+    return ::shelf::gpu::wave32::wmma_i8(a, b, c);
 #else
     (void)a;
     (void)b;
@@ -55,7 +56,7 @@ __device__ __forceinline__ int32x8_t exl3_wmma_iu8(int32x2_t a, int32x2_t b, int
 }
 
 __device__ __forceinline__ int32_t exl3_sdot4(int32_t a, int32_t b, int32_t c) {
-#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1200__) || defined(__gfx1201__)
+#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1151__)
     return __builtin_amdgcn_sudot4(true, a, true, b, c, false);
 #else
     (void)a;
@@ -2088,7 +2089,7 @@ hipError_t launch_exl3_mul24_grouped_prerot_up_swiglu_activate(
     uint32_t grid_z,
     hipStream_t stream,
     Exl3GroupedChunkMap chunk_map) {
-    if (!detail::device_supports_gfx12_wmma()) return hipErrorNotSupported;
+    if (!detail::device_supports_shelf_wmma()) return hipErrorNotSupported;
     if (!chunk_map.valid_for(up.groups >= 8u ? 8u : up.groups >= 6u ? 6u : 4u))
         return hipErrorInvalidValue;
     if (up.trellis == nullptr || up.svh == nullptr || up.pre_rotated_codes == nullptr ||
@@ -2177,7 +2178,7 @@ hipError_t launch_exl3_mul24_grouped_prerot_down_combine(
     uint32_t grid_z,
     hipStream_t stream,
     Exl3GroupedChunkMap chunk_map) {
-    if (!detail::device_supports_gfx12_wmma()) return hipErrorNotSupported;
+    if (!detail::device_supports_shelf_wmma()) return hipErrorNotSupported;
     if (n_tiles != 1u && n_tiles != 2u) return hipErrorInvalidValue;
     if (n_tiles == 2u && quantization::exl3::exl3_mod4_axis(args.exl3_mod4_packed) ==
                              quantization::exl3::kExl3Mod4AxisColN) {

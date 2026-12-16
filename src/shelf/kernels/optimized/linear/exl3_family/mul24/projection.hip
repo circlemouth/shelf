@@ -96,7 +96,12 @@ __global__ void __launch_bounds__(256) group_rotate_f4(PlamoExl3ProjectionGroup 
 }
 
 template <int B, int MT, bool PIPE, bool Half = false>
+#if defined(__gfx1151__)
+// Full-K replication needs more registers than the half-K gfx12 fragments.
+__global__ void __launch_bounds__(128) __attribute__((amdgpu_waves_per_eu(5)))
+#else
 __global__ void __launch_bounds__(128) __attribute__((amdgpu_waves_per_eu((B == 4 && !Half && MT >= 3) ? 8 : 1)))
+#endif
 group_gemm(PlamoExl3ProjectionGroup args) {
     uint32_t tile = blockIdx.x;
     const uint32_t rb = (args.rows + 16u * MT - 1u) / (16u * MT);

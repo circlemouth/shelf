@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/models/hy4_flash/decoder.h>
 #include <shelf/models/hy4_flash/persistent.h>
 #include <shelf/kernels/optimized/linear/exl3_family/mul24/decode.h>
@@ -84,7 +85,7 @@ __global__ void router_wmma(Mat x, const uint16_t *weight, float *dots) {
                 b = load_bf16_frag(xrow[rt] + ks);
 #pragma unroll
             for (int ot = 0; ot < kOutTiles; ++ot)
-                acc[ot][rt] = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a[ot], b, acc[ot][rt]);
+                acc[ot][rt] = ::shelf::gpu::wave32::wmma_bf16(a[ot], b, acc[ot][rt]);
         }
     }
 #pragma unroll

@@ -1172,7 +1172,7 @@ Status trim_kv_to_position(state::PagedSequenceState& seq, uint32_t page_tokens,
 
 mcu::GpuMcuWorkerImage gpu_mcu_qwen4_batch_mtp_image() noexcept {
     return {shelf_gpu_mcu_qwen4_batch_mtp_draft_hsaco,
-            sizeof(shelf_gpu_mcu_qwen4_batch_mtp_draft_hsaco)};
+            shelf_gpu_mcu_qwen4_batch_mtp_draft_hsaco_len};
 }
 
 Status pause_qwen4_35b_mcu_batch_mtp(mtp_ns::MtpSpecBatchContext& context) noexcept {

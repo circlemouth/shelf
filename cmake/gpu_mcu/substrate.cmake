@@ -10,6 +10,15 @@ endif()
 function(shelf_embed_gpu_mcu_worker_hsaco name source owner)
     set(_hsaco "${CMAKE_CURRENT_BINARY_DIR}/gpu_mcu_${name}.elf.hsaco")
     set(_inc "${CMAKE_CURRENT_BINARY_DIR}/gen/shelf_gpu_mcu_${name}_hsaco.inc")
+    if(SHELF_STRIX_HALO)
+        # MCU の起動条件を満たさない。実行可能なイメージを埋め込まず、
+        # 既存の照会 API が {nullptr, 0} を返すようにする。
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/gen")
+        file(CONFIGURE OUTPUT "${_inc}" CONTENT
+            "static constexpr const unsigned char* shelf_gpu_mcu_@name@_hsaco = nullptr;\nstatic constexpr unsigned int shelf_gpu_mcu_@name@_hsaco_len = 0u;\n"
+            @ONLY)
+        return()
+    endif()
     set_property(GLOBAL APPEND PROPERTY SHELF_MCU_IMAGES "${_hsaco}")
     set(_optimization -O3)
     if(name STREQUAL "micro_fsm")
@@ -36,6 +45,8 @@ function(shelf_embed_gpu_mcu_worker_hsaco name source owner)
             -o "${_hsaco}"
         DEPENDS
             "${CMAKE_SOURCE_DIR}/${source}"
+            "${CMAKE_SOURCE_DIR}/include/shelf/core/gpu/wave32_layout.h"
+            "${CMAKE_SOURCE_DIR}/include/shelf/core/gpu/wave32_matrix.h"
             "${CMAKE_SOURCE_DIR}/include/shelf/runtime/gpu_mcu/infrastructure/mcu_chain.h"
             "${CMAKE_SOURCE_DIR}/include/shelf/runtime/gpu_mcu/workers/moe_exl3_abi.h"
             ${ARGN}
@@ -256,6 +267,10 @@ shelf_embed_gpu_mcu_worker_hsaco(
 )
 
 function(shelf_generate_gpu_mcu_image_list)
+    if(SHELF_STRIX_HALO)
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gpu_mcu_images.txt" CONTENT "")
+        return()
+    endif()
     get_property(_mcu_images GLOBAL PROPERTY SHELF_MCU_IMAGES)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gpu_mcu_images.txt"
          CONTENT "$<JOIN:${_mcu_images},\n>\n")

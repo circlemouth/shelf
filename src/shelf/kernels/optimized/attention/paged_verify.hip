@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/attention/paged_verify.h>
 #include <shelf/kernels/fused/detail/rotg4_common.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
@@ -14,9 +15,9 @@ using HalfFragment = _Float16 __attribute__((ext_vector_type(8)));
 
 template <bool half_precision> __device__ __forceinline__ Acc multiply(Fragment a, Fragment b, Acc c) {
     if constexpr (half_precision)
-        return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(__builtin_bit_cast(HalfFragment, a),
-                                                                __builtin_bit_cast(HalfFragment, b), c);
-    return __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32_gfx12(a, b, c);
+        return ::shelf::gpu::wave32::wmma_f16<true>(
+            __builtin_bit_cast(HalfFragment, a), __builtin_bit_cast(HalfFragment, b), c);
+    return ::shelf::gpu::wave32::wmma_bf16<true>(a, b, c);
 }
 
 __device__ __forceinline__ short half_bits(float value) {
@@ -189,9 +190,9 @@ __global__ __launch_bounds__(waves * 32) void verify_pages(PagedAttentionCommonA
                         *reinterpret_cast<const uint2*>(static_cast<const uint8_t*>(cache.v) + vec * 256 + dim);
 #pragma unroll
                     for (unsigned i = 0; i < 4; ++i) {
-                        const auto kp = __builtin_amdgcn_cvt_pk_f32_fp8(
+                        const auto kp = ::shelf::gpu::wave32::unpack_fp8(
                             int((i < 2 ? raw_k.x : raw_k.y) >> ((i % 2) * 16)), false);
-                        const auto vp = __builtin_amdgcn_cvt_pk_f32_fp8(
+                        const auto vp = ::shelf::gpu::wave32::unpack_fp8(
                             int((i < 2 ? raw_v.x : raw_v.y) >> ((i % 2) * 16)), false);
                         k[i * 2] = pack(kp[0]);
                         k[i * 2 + 1] = pack(kp[1]);

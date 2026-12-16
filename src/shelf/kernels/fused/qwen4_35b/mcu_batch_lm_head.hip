@@ -2,6 +2,7 @@
 
 #if defined(SHELF_GPU_MCU_HSACO)
 
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/fused/ple_gather.h>
 #include <shelf/kernels/optimized/linear/exl3_family/fwht.h>
 #include <shelf/runtime/gpu_mcu/execution/multi_req_batch_abi.h>
@@ -349,9 +350,9 @@ void shelf_gpu_mcu_qwen4_35b_batch_lm_head_int8_w32_wmma(
                         const f16x8_t a1 =
                             *reinterpret_cast<const f16x8_t*>(stage + lane16 * kWmmaPitch + base + 16u);
                         const f32x8_t zero{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-                        f32x8_t step = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(
+                        f32x8_t step = ::shelf::gpu::wave32::wmma_f16(
                             a0, mcu_w32_codes_to_f16x8(make_uint2(raw[u].x, raw[u].y)), zero);
-                        step = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(
+                        step = ::shelf::gpu::wave32::wmma_f16(
                             a1, mcu_w32_codes_to_f16x8(make_uint2(raw[u].z, raw[u].w)), step);
                         const float sc = scale[group + u];
 #pragma unroll
@@ -1045,9 +1046,9 @@ void shelf_gpu_mcu_qwen4_35b_batch_head_screen_fwd_wmma(
                 const uint32_t kB = 64u + kA;
                 const uint32_t row_off = col * kSmStride;
                 const int32x2_t aA = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kA);
-                acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aA, true, bA, acc, false);
+                acc = ::shelf::gpu::wave32::wmma_i8(aA, bA, acc);
                 const int32x2_t aB = *reinterpret_cast<const int32x2_t*>(smem_a + row_off + kB);
-                acc = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, aB, true, bB, acc, false);
+                acc = ::shelf::gpu::wave32::wmma_i8(aB, bB, acc);
             }
 #pragma unroll
             for (int i = 0; i < 8; ++i) {

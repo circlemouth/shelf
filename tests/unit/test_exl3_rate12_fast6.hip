@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include "shelf/kernels/fused/qwen4_35b/detail/common_device.h"
 
 #include <hip/hip_runtime.h>
@@ -126,7 +127,7 @@ __global__ void ref_gemm_exl3_kernel(
             int32x2_t b;
             b[0] = (lane16 == 0u) ? static_cast<int32_t>(bw0) : 0;
             b[1] = (lane16 == 0u) ? static_cast<int32_t>(bw1) : 0;
-            acci = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32_gfx12(true, a, true, b, acci, false);
+            acci = ::shelf::gpu::wave32::wmma_i8(a, b, acci);
         }
 #pragma unroll
         for (uint32_t j = 0u; j < 8u; ++j)

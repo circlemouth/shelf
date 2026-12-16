@@ -2,6 +2,8 @@
 
 [Japanese](README.md) | **English**
 
+> **Strix Halo (Radeon 8060S / `gfx1151`)**: This port adds a separate wave32 build. See the [build and verification guide (Japanese)](docs/user/strix-halo.md). The RDNA4 performance tables do not apply to this unverified-on-hardware target.
+
 Shelf is a lightweight LLM inference engine built from scratch for AMD RDNA4 GPUs (Radeon AI PRO R9700 / `gfx1201`, plus experimental unverified support for Radeon RX 9060 XT / `gfx1200`) with minimal dependencies.
 
 - **Inference on RDNA4** — Shelf's `EXL3-INT8` (`mul24`) format decodes trellis weights directly onto an INT8 grid. Dedicated WMMA kernels and persistent megakernels handle single requests, 16 concurrent streams, and long-context prefill.

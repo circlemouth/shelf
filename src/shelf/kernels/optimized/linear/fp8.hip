@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/linear/fp8.h>
 #include <shelf/core/memory/types.h>
 #include <shelf/quantization/fp8/fp8_frag.h>
@@ -18,6 +19,13 @@ using float8_t = float __attribute__((ext_vector_type(8)));
 
 using namespace shelf::quantization::fp8;
 
+// Do not keep two groups of expanded half fragments live on gfx1151.
+#if defined(__gfx1151__)
+constexpr unsigned kPairUnroll = 1;
+#else
+constexpr unsigned kPairUnroll = 2;
+#endif
+
 constexpr uint32_t kTileOut = 16u;
 constexpr uint32_t kTileRow = kFp8FinegrainedGemmRowTile;
 constexpr uint32_t kThreadsPerBlock = 32u;
@@ -32,13 +40,13 @@ constexpr uint32_t kThreadsPerBlock = 32u;
 
 #define FP8_WMM4(c, al, ah, wl, wh)                                            \
     do {                                                                        \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(                                     \
             int32x2_t{(al)[0], (al)[1]}, int32x2_t{(wl)[0], (wl)[1]}, c);       \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(                                     \
             int32x2_t{(al)[2], (al)[3]}, int32x2_t{(wl)[2], (wl)[3]}, c);       \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(                                     \
             int32x2_t{(ah)[0], (ah)[1]}, int32x2_t{(wh)[0], (wh)[1]}, c);       \
-        c = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(               \
+        c = ::shelf::gpu::wave32::wmma_fp8(                                     \
             int32x2_t{(ah)[2], (ah)[3]}, int32x2_t{(wh)[2], (wh)[3]}, c);       \
     } while (0)
 
@@ -112,7 +120,7 @@ __global__ void __launch_bounds__(kThreadsPerBlock) gemm_fp8_finegrained_w8a8_wm
             }
             detail::lds_barrier();
             const uint32_t blk0 = ag * 2u;
-            #pragma unroll
+            #pragma unroll kPairUnroll
             for (uint32_t bj = 0; bj < 2u; ++bj) {
                 const uint32_t blk = blk0 + bj;
                 const uint8_t* wp = wrow + static_cast<size_t>(blk) * kFragBlockBytes;
@@ -240,7 +248,7 @@ gemm_fp8_finegrained_w8a8_grouped_kernel(
         }
         detail::lds_barrier();
         const uint32_t blk0 = ag * 2u;
-        #pragma unroll
+        #pragma unroll kPairUnroll
         for (uint32_t bj = 0; bj < 2u; ++bj) {
             const uint32_t blk = blk0 + bj;
             const uint8_t* wp = wrow + static_cast<size_t>(blk) * kFragBlockBytes;
@@ -357,7 +365,7 @@ __global__ void __launch_bounds__(k2dThreads) gemm_fp8_finegrained_w8a8_wmma_pre
         }
         detail::lds_barrier();
         const uint32_t blk0 = ag * 2u;
-        #pragma unroll
+        #pragma unroll kPairUnroll
         for (uint32_t bj = 0; bj < 2u; ++bj) {
             const uint32_t blk = blk0 + bj;
             const uint32_t o_nt0 = out_block_start + wave_n * 2u * kTileOut + m_lane;
@@ -529,7 +537,7 @@ __global__ void __launch_bounds__(k2dThreads)
                 c0[t] = float8_t FP8_ZERO8;
                 c1[t] = float8_t FP8_ZERO8;
             }
-            #pragma unroll
+            #pragma unroll kPairUnroll
             for (uint32_t bj = 0; bj < 2u; ++bj) {
                 const uint32_t blk = blk0 + bj;
                 int32x4_t wl0, wh0, wl1, wh1;
@@ -558,7 +566,7 @@ __global__ void __launch_bounds__(k2dThreads)
                 }
             }
         } else {
-            #pragma unroll
+            #pragma unroll kPairUnroll
             for (uint32_t bj = 0; bj < 2u; ++bj) {
                 const uint32_t blk = blk0 + bj;
                 int32x4_t wl0, wh0, wl1, wh1;
@@ -680,7 +688,7 @@ gemm_fp8_finegrained_w8a8_splitk_kernel(
             const uint32_t blk0 = ag * 2u;
             const float ws = out_valid ? wsrow[ag] : 0.0f;
             float8_t c = float8_t FP8_ZERO8;
-            #pragma unroll
+            #pragma unroll kPairUnroll
             for (uint32_t bj = 0; bj < 2u; ++bj) {
                 const uint32_t blk = blk0 + bj;
                 const uint8_t* wp = wrow + static_cast<size_t>(blk) * kFragBlockBytes;
@@ -721,7 +729,7 @@ gemm_fp8_finegrained_w8a8_splitk_kernel(
             }
             __syncwarp();
             const uint32_t blk0 = ag * 2u;
-            #pragma unroll
+            #pragma unroll kPairUnroll
             for (uint32_t bj = 0; bj < 2u; ++bj) {
                 const uint32_t blk = blk0 + bj;
                 const uint8_t* wp = wrow + static_cast<size_t>(blk) * kFragBlockBytes;
@@ -887,7 +895,7 @@ gemm_fp8_finegrained_w8a8_qkv_bf16_kernel(
         const uint32_t blk0 = ag * 2u;
         const float ws = wsrow[ag];
         float8_t c = float8_t FP8_ZERO8;
-        #pragma unroll
+        #pragma unroll kPairUnroll
         for (uint32_t bj = 0; bj < 2u; ++bj) {
             const uint32_t blk = blk0 + bj;
             int32x4_t wl, wh;
@@ -1013,7 +1021,7 @@ gemm_fp8_finegrained_w8a8_gate_up_swiglu_bf16_kernel(
         const float uws = uwsrow[ag];
         float8_t cg = float8_t FP8_ZERO8;
         float8_t cu = float8_t FP8_ZERO8;
-        #pragma unroll
+        #pragma unroll kPairUnroll
         for (uint32_t bj = 0; bj < 2u; ++bj) {
             const uint32_t blk = blk0 + bj;
             int32x4_t al = {0, 0, 0, 0};

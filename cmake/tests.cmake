@@ -95,6 +95,9 @@ endfunction()
 # required — self-contained contract / correctness tests
 # ---------------------------------------------------------------------------
 
+shelf_add_test(NAME test_auto_arena_budget SOURCE unit/test_auto_arena_budget.cpp LABELS "cpu;required" LIBRARIES shelf_gpu)
+shelf_add_test(NAME test_wave32_layout SOURCE unit/test_wave32_layout.cpp LABELS "cpu;required" LIBRARIES shelf_quant_reference)
+shelf_add_test(NAME test_wave32_matrix SOURCE unit/test_wave32_matrix.hip LABELS "gpu1;required" TIMEOUT 60 GPU_COUNT 1 GPU_COST_GB 1 LIBRARIES shelf_gpu shelf_quant_reference)
 shelf_add_test(NAME test_arena_budget SOURCE unit/test_arena_budget.cpp LABELS "cpu;required")
 target_include_directories(test_arena_budget PRIVATE "${CMAKE_SOURCE_DIR}/src")
 shelf_add_test(NAME test_jsonl_input SOURCE unit/test_jsonl_input.cpp LABELS "cpu;required" TIMEOUT 15)
@@ -921,11 +924,16 @@ add_test(NAME test_mcu_hsaco_static_safety_unit
 set_tests_properties(test_mcu_hsaco_static_safety_unit
                      PROPERTIES LABELS "cpu;required" TIMEOUT 60)
 
-add_test(NAME test_mcu_hsaco_static_safety
-         COMMAND python3 "${CMAKE_SOURCE_DIR}/scripts/check_mcu_hsaco_static_safety.py"
-             --build-dir "${CMAKE_BINARY_DIR}" --arch "${_shelf_mcu_arch}")
-set_tests_properties(test_mcu_hsaco_static_safety
-                     PROPERTIES LABELS "cpu;required" TIMEOUT 300)
+if(SHELF_STRIX_HALO)
+    shelf_add_test(NAME test_strix_no_mcu SOURCE unit/test_strix_no_mcu.cpp LABELS "cpu;required" TIMEOUT 30 LIBRARIES shelf_qwen4 shelf_gpu_mcu)
+    target_include_directories(test_strix_no_mcu PRIVATE "${CMAKE_SOURCE_DIR}/src")
+else()
+    add_test(NAME test_mcu_hsaco_static_safety
+             COMMAND python3 "${CMAKE_SOURCE_DIR}/scripts/check_mcu_hsaco_static_safety.py"
+                 --build-dir "${CMAKE_BINARY_DIR}" --arch "${_shelf_mcu_arch}")
+    set_tests_properties(test_mcu_hsaco_static_safety
+                         PROPERTIES LABELS "cpu;required" TIMEOUT 300)
+endif()
 
 # ---------------------------------------------------------------------------
 # shelf-bench CLI help smoke (CPU-only: no GPU, no model).

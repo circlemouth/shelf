@@ -1,5 +1,6 @@
 #include <shelf/core/gpu/gfx_arch.h>
 #include <shelf/runtime/gpu_mcu/infrastructure/cu_partition.h>
+#include <shelf/runtime/gpu_mcu/mcu_policy.h>
 
 #include <shelf/inference/scheduling/scheduled_batch.h>
 #include <shelf/kernels/fused/qwen4_flashnext/megakernel.h>
@@ -74,6 +75,30 @@ void test_rdna4_arch_names() {
     check(!is_rdna4_arch_name(nullptr), "rejects nullptr");
 }
 
+void test_strix_compute() {
+    using namespace shelf::gpu;
+    using namespace shelf::runtime::gpu_mcu;
+    check(!is_strix_halo_arch_name(nullptr), "reject null arch");
+    for (const char* name : {"", "gfx115", "gfx1150", "gfx11510", ":gfx1151", "gfx1151x"}) {
+        check(!is_strix_halo_arch_name(name), "reject non-gfx1151");
+        check(!supports_compute(make_prop(name, 40, 32, 1)), "no incidental gfx11 support");
+    }
+    for (const char* name : {"gfx1151", "gfx1151:xnack-", "gfx1151:sramecc-:xnack+"}) {
+        const auto apu = make_prop(name, 40, 32, 1);
+        check(is_strix_halo_arch_name(name) && !is_rdna4_arch_name(name), "exact Strix ID");
+        check(!gpu_mcu_device_props_supported(apu), "40 CUs do not imply MCU support");
+        check(!supports_128_cta_megakernel(apu), "never enter RDNA4 cooperative path");
+        check(!supports_compute(make_prop(name, 40, 64, 1)), "reject wave64");
+#if defined(SHELF_STRIX_HALO)
+        check(supports_compute(apu), "allow gfx1151 on dedicated wave32 build");
+        check(!supports_compute(make_prop("gfx1201", 32, 32, 1)), "no gfx12 code on APU build");
+#else
+        check(!supports_compute(apu), "RDNA4 build rejects gfx1151");
+        check(supports_compute(make_prop("gfx1201", 32, 32, 1)), "retain gfx12 support");
+#endif
+    }
+}
+
 void test_gpu_mcu_wgp_guards() {
     using namespace shelf::runtime::gpu_mcu;
 
@@ -128,7 +153,7 @@ void test_16_wgp_fallback() {
     setenv("SHELF_MCU_MTP", "2", 1);
     setenv("SHELF_MCU_BATCH_DECODE", "1", 1);
     setenv("SHELF_MCU_BATCH_MTP", "1", 1);
-    check(shelf::qwen4::mcu_mtp_verify_enabled(), "MTP opt-in");
+    check(shelf::qwen4::mcu_mtp_verify_enabled() == kMcuImagesBuilt, "MTP opt-in requires worker images");
     check(shelf::qwen4::mcu_batch_mtp_backend() == nullptr,
           "batch MTP falls back on 16-WGP gfx1200 even under explicit opt-in");
     shelf::scheduling::ScheduledRequest requests[2]{};
@@ -200,6 +225,7 @@ void test_cooperative_grid_fits() {
 
 int main() {
     test_rdna4_arch_names();
+    test_strix_compute();
     test_gpu_mcu_wgp_guards();
     test_cooperative_grid_fits();
     test_16_wgp_fallback();

@@ -1,3 +1,4 @@
+#include <shelf/core/gpu/wave32_matrix.h>
 #include <shelf/kernels/optimized/gdn/recurrence.h>
 #include <shelf/kernels/optimized/detail/lds_barrier_device.h>
 #include <hip/hip_runtime.h>
@@ -56,7 +57,7 @@ struct Frag2 {
 };
 
 __device__ __forceinline__ f32x8_t gdn_wmma(f16x8_t a, f16x8_t b, f32x8_t c) {
-    return __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a, b, c);
+    return ::shelf::gpu::wave32::wmma_f16(a, b, c);
 }
 
 template <bool kLossy = false>
