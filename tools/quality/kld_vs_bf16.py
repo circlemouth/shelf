@@ -15,6 +15,9 @@ import time
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+from shelf_revision import source_revision
+
 DATA = Path.home() / 'datapool/qwen38-kld-20260918'
 MODEL = Path.home() / 'datapool/rocm-exl3-rdna2/models/qwen38-27b-exl3-4bpw-mul24'
 
@@ -45,8 +48,7 @@ def result_metadata(args, refdir, inputs_path, vocab_path):
         'executable_sha256': sha(args.bench),
         'model': args.model.resolve().name,
         'model_config_sha256': sha(args.model / 'config.json'),
-        'git_revision': subprocess.check_output(
-            ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
+        'git_revision': source_revision(ROOT),
         'environment': {key: os.environ[key] for key, allowed in PUBLIC_SWITCHES.items()
                         if os.environ.get(key) in allowed},
         'cases': [],

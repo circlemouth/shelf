@@ -11,6 +11,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+from shelf_revision import source_revision
+
 QUANT = Path(__file__).resolve().parent
 EXT = QUANT / 'exl3_int8'
 sys.path.insert(0, str(QUANT))
@@ -365,7 +368,7 @@ def convert(args):
               'shard_size': args.shard_size,
               'calibration': str(args.calibration.resolve()) if args.calibration else 'bundled',
               'cal_rows': args.cal_rows or 250, 'cal_cols': args.cal_cols or 2048,
-              'shelf_commit': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
+              'shelf_commit': source_revision(ROOT),
               'source_commit': 'b922ccbd558237b13cc2e3bb25b87bc7cb2cbfe3',
               'pytorch': torch.__version__, 'backend': backend, 'cuda': torch.version.cuda,
               'rocm': torch.version.hip, 'extension': info,

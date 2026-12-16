@@ -6,6 +6,8 @@
 
 ## 1. ビルド
 
+配布 ZIP を展開したら、`CMakeLists.txt` があるディレクトリに移動してください。Git の履歴は不要です。品質検査、量子化、ベンチマークの記録には、作業ツリーなら Git の HEAD、配布 ZIP なら同梱の `.shelf-revision` を使います。これは配布時のコミットを示すもので、展開後の編集内容を保証する値ではありません。
+
 Linux、`gfx1151` 用 ROCm SDK（AMD clang++、デバイスライブラリ、HIP、hipBLASLt など）、ホストの libc++ / libc++abi 23、OpenSSL 開発ヘッダー、CMake、Ninja、Python 3 が必要です。[通常のビルド要件](build.md)も参照してください。GPU がないホストでもビルドできます。検証したのは ROCm 10.2.0、AMD clang 24、libc++ 23.1.8、CMake 4.5.1、Ninja 1.13.2、Python 3.12 です。
 
 ソースのルートから実行します。既存環境と分けた Python 仮想環境を推奨します。以下は依存パッケージの例です。PyTorch はホストテスト用で、Shelf の推論エンジン自体には必要ありません。

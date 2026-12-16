@@ -21,6 +21,9 @@ import urllib.request
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+from shelf_revision import source_revision
+
 CORPUS = pathlib.Path(__file__).resolve().parent / 'real_v1'
 VENDOR = ROOT / 'vendor/BetterBench'
 CATEGORIES = ('code', 'file_edit', 'json', 'math', 'prose', 'reasoning', 'summarization', 'chat')
@@ -106,10 +109,10 @@ def metadata(args):
         except (OSError, subprocess.SubprocessError):
             return None
 
-    status = command(['git', 'status', '--porcelain'])
+    status = command(['git', 'status', '--porcelain']) if (ROOT / '.git').exists() else None
     return {
         'timestamp_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        'git_revision': command(['git', 'rev-parse', 'HEAD']),
+        'git_revision': source_revision(ROOT),
         'dirty': bool(status) if status is not None else None,
         'gpu': command(['rocm-smi', '--showproductname', '--showuniqueid']),
         'rocr_visible_devices': os.getenv('ROCR_VISIBLE_DEVICES'),

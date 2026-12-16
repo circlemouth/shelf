@@ -9,10 +9,33 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/quality"))
-from kld_vs_bf16 import result_metadata
+from kld_vs_bf16 import result_metadata, source_revision
 
 
 class ReportTests(unittest.TestCase):
+    def test_revision_in_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            marker = root / ".shelf-revision"
+            with patch("subprocess.check_output", side_effect=AssertionError("not a checkout")):
+                self.assertIsNone(source_revision(root))
+                marker.write_text("$Format:%H$" + "\n")
+                self.assertIsNone(source_revision(root))
+                marker.write_text("a" * 40 + "\n")
+                self.assertEqual(source_revision(root), "a" * 40)
+                marker.write_bytes(b"\xff")
+                self.assertIsNone(source_revision(root))
+
+    def test_revision_in_checkout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / ".git").touch()
+            (root / ".shelf-revision").write_text("a" * 40)
+            with patch("subprocess.check_output", return_value="b" * 40 + "\n"):
+                self.assertEqual(source_revision(root), "b" * 40)
+            with patch("subprocess.check_output", side_effect=OSError):
+                self.assertIsNone(source_revision(root))
+
     def test_public_metadata(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
