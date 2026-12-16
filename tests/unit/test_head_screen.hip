@@ -229,6 +229,8 @@ bool test_case(uint32_t rows, uint32_t n, uint32_t k, uint32_t hot, uint32_t str
         return false;
     }
 
+    std::size_t cross_shape_mismatches = 0;
+    float cross_shape_max_abs = 0.0f;
     if (rows == 64u && k == 256u && n == 8192u) {
         HeadScreenArgs single = args;
         single.rows = 1u;
@@ -238,11 +240,18 @@ bool test_case(uint32_t rows, uint32_t n, uint32_t k, uint32_t hot, uint32_t str
             single.act_scales = args.act_scales + static_cast<std::size_t>(r) * args.scale_stride;
             if (launch_head_screen_exl3_mul24(single, nullptr) != hipSuccess ||
                 hipMemcpy(expected.data(), single.logits, n * sizeof(float), hipMemcpyDeviceToHost) != hipSuccess) return false;
-            if (!std::equal(expected.begin(), expected.end(), screened_only.begin() + r * logits_stride)) {
-                std::fprintf(stderr, "WMMA screening mismatch at row %u\n", r);
-                return false;
+            for (uint32_t c = 0u; c < n; ++c) {
+                const float batched = screened_only[r * logits_stride + c];
+                if (expected[c] == batched) continue;
+                if (cross_shape_mismatches++ == 0u)
+                    std::fprintf(stderr, "screening row=%u col=%u scalar=%.9g batch=%.9g\n",
+                                 r, c, expected[c], batched);
+                cross_shape_max_abs = std::max(cross_shape_max_abs, std::fabs(expected[c] - batched));
             }
         }
+        if (cross_shape_mismatches)
+            std::fprintf(stderr, "cross-shape screening mismatches=%zu max_abs=%.9g\n",
+                         cross_shape_mismatches, cross_shape_max_abs);
     }
 
     double dot = 0.0, norm_ref = 0.0, norm_scr = 0.0;
@@ -258,6 +267,8 @@ bool test_case(uint32_t rows, uint32_t n, uint32_t k, uint32_t hot, uint32_t str
     }
     const double cosine = dot / (std::sqrt(norm_ref * norm_scr) + 1e-12);
     const double min_cosine = 0.97;
+    if (cross_shape_mismatches)
+        std::fprintf(stderr, "batch screening vs dense reference: cosine=%.9g\n", cosine);
     if (cosine < min_cosine) {
         std::fprintf(stderr, "mode=%u rows=%u n=%u k=%u cosine=%.6f < %.6f\n",
                      static_cast<unsigned>(mode), rows, n, k, cosine, min_cosine);
@@ -356,7 +367,7 @@ bool test_case(uint32_t rows, uint32_t n, uint32_t k, uint32_t hot, uint32_t str
     bad.hot = kHeadScreenMaxHot + 1u;
     if (launch_head_screen_exl3_mul24(bad, nullptr) != hipErrorInvalidValue) return false;
 
-    return arena.shutdown().ok();
+    return arena.shutdown().ok() && cross_shape_mismatches == 0u;
 }
 
 bool test_top1_parity(uint32_t rows, uint32_t n, uint32_t k, uint32_t hot, uint32_t seed) {

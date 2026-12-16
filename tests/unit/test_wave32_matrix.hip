@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 
 namespace {
 
@@ -102,7 +103,12 @@ void check_hip(hipError_t err, const char* action) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool probe_only = argc == 2 && std::string_view(argv[1]) == "--probe-device";
+    if (argc != 1 && !probe_only) {
+        std::fprintf(stderr, "usage: %s [--probe-device]\n", argv[0]);
+        return 2;
+    }
     int count = 0;
     const auto status = hipGetDeviceCount(&count);
     if (status == hipErrorNoDevice || (status == hipSuccess && count == 0)) {
@@ -117,6 +123,15 @@ int main() {
                      prop.gcnArchName, prop.warpSize, shelf::gpu::compute_target());
         return 1;
     }
+    if (probe_only) {
+        if (count != 1) {
+            std::fprintf(stderr, "expected one visible HIP GPU, got %d\n", count);
+            return 1;
+        }
+        std::printf("HIP device: %s, wave%d\n", prop.gcnArchName, prop.warpSize);
+        return 0;
+    }
+
     Results host{};
     Results* device{};
     check_hip(hipMalloc(&device, sizeof(host)), "hipMalloc");
@@ -126,6 +141,7 @@ int main() {
     check_hip(hipMemcpy(&host, device, sizeof(host), hipMemcpyDeviceToHost), "download");
     check_hip(hipFree(device), "hipFree");
 
+    int matrix_errors = 0, unpack_errors = 0, dot_errors = 0;
     for (int idx = 0; idx < 512; ++idx) {
         const int wave_id = idx / 256;
         const int row = idx / 16 % 16;
@@ -134,25 +150,31 @@ int main() {
         for (int k = 0; k < 64; ++k) expected += lhs(row, k, wave_id) * rhs(k, col, wave_id);
         if (host.f16[idx] != expected || host.bf16[idx] != expected ||
             host.fp8[idx] != expected || host.i8[idx] != expected) {
-            std::fprintf(stderr, "wave%d [%d,%d]: expected %d, f16 %g bf16 %g fp8 %g i8 %d\n",
-                         wave_id, row, col, expected, host.f16[idx], host.bf16[idx],
-                         host.fp8[idx], host.i8[idx]);
-            return 1;
+            if (matrix_errors++ < 8) {
+                std::fprintf(stderr, "wave%d [%d,%d]: expected %d, f16 %.9g bf16 %.9g fp8 %.9g i8 %d\n",
+                             wave_id, row, col, expected, host.f16[idx], host.bf16[idx],
+                             host.fp8[idx], host.i8[idx]);
+            }
         }
     }
     for (int code = 0; code < 256; ++code) {
         const float ref = shelf::quantization::codec::e4m3_decode_f32(static_cast<uint8_t>(code));
         const float have = host.unpack[code];
         if (std::isnan(ref) ? !std::isnan(have) : std::bit_cast<uint32_t>(ref) != std::bit_cast<uint32_t>(have)) {
-            std::fprintf(stderr, "E4M3FN byte %d: expected %g, got %g\n", code, ref, have);
-            return 1;
+            if (unpack_errors++ < 8)
+                std::fprintf(stderr, "E4M3FN byte %d: expected %.9g, got %.9g\n", code, ref, have);
         }
     }
     for (int t = 0; t < 64; ++t) {
         if (host.dot8[t] != t - 28 || host.dot16[t] != t - 14) {
-            std::fprintf(stderr, "dot lane %d: fp8 %g bf16 %g\n", t, host.dot8[t], host.dot16[t]);
-            return 1;
+            if (dot_errors++ < 8)
+                std::fprintf(stderr, "dot lane %d: fp8 %.9g bf16 %.9g\n", t, host.dot8[t], host.dot16[t]);
         }
+    }
+    if (matrix_errors || unpack_errors || dot_errors) {
+        std::fprintf(stderr, "mismatches: WMMA cells %d/512, FP8 bytes %d/256, dot lanes %d/64\n",
+                     matrix_errors, unpack_errors, dot_errors);
+        return 1;
     }
     std::printf("PASS: %s wave32 | 4x512 WMMA outputs, 256 FP8 bytes, 128 dots\n", prop.gcnArchName);
     return 0;

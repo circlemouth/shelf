@@ -85,14 +85,30 @@ void end_to_end(const std::string& dir, const HostCheckpoint& host, gpu::GpuAren
     const auto next_error = max_error(next, split_next);
     std::printf("long e2e: chunk max_abs %.9g; continuation max_abs %.9g\n", chunk_error, next_error);
     check(chunk_error < .04f && next_error < .04f, "long SWA wrap or split-K continuation mismatch");
+    constexpr std::size_t verify_start = 40, accepted = 3, proposed = 8;
+    constexpr auto checkpoint = verify_start + accepted;
+    const auto after_checkpoint = prefix.subspan(checkpoint);
+    const auto final_token = std::span(longer).last(1);
     batched.reset();
-    require(batched.forward(prefix.first(40)));
-    require(batched.forward(prefix.subspan(40, 8)));
-    batched.rewind(43);
-    auto rolled = require(batched.forward(prefix.subspan(43)));
-    const auto rolled_next = require(batched.forward(std::span(longer).last(1)));
-    check(max_error(Row(all.begin() + 43 * vocab, all.end()), rolled) < .04f && max_error(next, rolled_next) < .04f,
-          "rewinding a verify pass across the SWA ring changed logits");
+    require(batched.forward(prefix.first(verify_start)));
+    require(batched.forward(prefix.subspan(verify_start, accepted)));
+    check(batched.position() == checkpoint, "SWA rewind control position");
+    const auto control = require(batched.forward(after_checkpoint));
+    const auto control_next = require(batched.forward(final_token));
+
+    batched.reset();
+    require(batched.forward(prefix.first(verify_start)));
+    require(batched.forward(prefix.subspan(verify_start, proposed)));
+    batched.rewind(checkpoint);
+    check(batched.position() == checkpoint, "SWA rewind position");
+    const auto rolled = require(batched.forward(after_checkpoint));
+    const auto rolled_next = require(batched.forward(final_token));
+    const auto replay_error = max_error(control, rolled);
+    const auto continuation_error = max_error(control_next, rolled_next);
+    std::printf("SWA rewind: replay max_abs %.9g; continuation max_abs %.9g\n",
+                replay_error, continuation_error);
+    check(replay_error < .04f && continuation_error < .04f,
+          "SWA rollback differs from the checkpoint committed without speculation");
     batched.reset();
     const auto last = require(batched.forward(prefix, Executor::Output::Last));
     check(max_error(last, Row(all.end() - vocab, all.end())) < .001f, "long last-only mismatch");

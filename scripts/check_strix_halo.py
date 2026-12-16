@@ -17,6 +17,7 @@ HOST_CONTRACT = {
     "test_rdna4_arch_and_wgp_guards",
     "test_wave32_layout",
     "test_strix_no_mcu",
+    "test_strix_isolated_toolchain",
     "test_hipblaslt_abi",
     "test_kernel_spill_contract",
 }
@@ -60,19 +61,26 @@ def check_cache(build):
             raise ValueError(f"{program} --help: ビルドと依存ライブラリを確認してください\n{proc.stderr}")
 
 
-def check_results(root, expected):
+def check_results(root, expected, *, exact_inventory=False):
     tests = root.findall(".//testcase")
     names = {t.get("name") for t in tests}
+    if None in names or len(tests) != len(names):
+        raise ValueError("テスト名の欠落または重複")
     missing = expected - names
     if missing:
         raise ValueError("テスト未登録: " + ", ".join(sorted(missing)))
+    if exact_inventory and names != expected:
+        raise ValueError("対象外テストを実行: " + ", ".join(sorted(names - expected)))
     not_passed = [t.get("name") for t in tests if t.get("status") not in (None, "run", "passed")
                   or any(t.find(k) is not None for k in ("skipped", "failure", "error"))]
     if not_passed:
-        raise ValueError("失敗またはスキップ: " + ", ".join(not_passed))
+        raise ValueError(f"合格 {len(tests) - len(not_passed)}/{len(tests)} 件。失敗またはスキップ: "
+                         + ", ".join(not_passed))
     for t in tests:
         if t.get("name") in ("test_kernel_spill_contract", "test_wave32_matrix"):
-            print(t.findtext("system-out", "").strip(), flush=True)
+            details = t.findtext("system-out", "").strip()
+            if details:
+                print(details, flush=True)
     return len(tests)
 
 
@@ -92,8 +100,7 @@ def run_tests(build, device, jobs):
         if int(env["SHELF_TEST_GPU_BUDGET_GB"]) < 4:
             raise ValueError("テストの最大予約枠は 4 GiB です")
         env.pop("EXL3_BENCH", None)
-        # 先に実機の識別と行列の精度を検証する。GPU がない環境の skip は不合格。
-        probe = subprocess.run([build / "tests/test_wave32_matrix"], env=env, timeout=60)
+        probe = subprocess.run([build / "tests/test_wave32_matrix", "--probe-device"], env=env, timeout=60)
         if probe.returncode == 77:
             raise ValueError("GPU 実機テスト未実施。gfx1151 が HIP に見えていません")
         probe.check_returncode()
@@ -105,9 +112,13 @@ def run_tests(build, device, jobs):
         filters = ["-L", "^cpu$"]
     with tempfile.TemporaryDirectory() as tmpdir:
         result = Path(tmpdir) / "ctest.xml"
-        subprocess.run(["ctest", "--test-dir", build, "--no-tests=error", "--output-on-failure",
-                        "--output-junit", result, "-j", str(jobs), *filters], check=True, env=env)
-        count = check_results(ET.parse(result).getroot(), expected)
+        proc = subprocess.run(["ctest", "--test-dir", build, "--no-tests=error", "--output-on-failure",
+                               "--output-junit", result, "-j", str(jobs), *filters], env=env)
+        if not result.is_file():
+            proc.check_returncode()
+            raise ValueError("CTest の JUnit 結果がありません")
+        count = check_results(ET.parse(result).getroot(), expected, exact_inventory=device)
+        proc.check_returncode()
     print(f"PASS: {count} {'gfx1151 GPU' if device else 'CPU/ISA'} tests; 0 skipped.", flush=True)
 
 

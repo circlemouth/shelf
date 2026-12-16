@@ -92,7 +92,8 @@ void run_case(std::uint32_t rows, std::uint32_t out_features, std::uint32_t k,
     (void)hipFree(d_output);
     if (!ok) return;
 
-    double worst = 0.0;
+    double worst = 0.0, worst_got = 0.0, worst_expected = 0.0;
+    std::uint32_t worst_row = 0u, worst_column = 0u;
     for (std::uint32_t r = 0; r < rows; ++r) {
         for (std::uint32_t o = 0; o < out_features; ++o) {
             double acc = 0.0;
@@ -103,13 +104,21 @@ void run_case(std::uint32_t rows, std::uint32_t out_features, std::uint32_t k,
                            bf16_to_f32(weight[static_cast<std::size_t>(o) * k + i]));
             }
             const double value = got[static_cast<std::size_t>(r) * out_features + o];
-            const double rel = std::fabs(value - acc) / (std::fabs(acc) + 1.0e-3);
-            worst = std::max(worst, rel);
+            const double rel = std::isfinite(value) ? std::fabs(value - acc) / (std::fabs(acc) + 1.0e-3)
+                                                    : INFINITY;
+            if (rel > worst) {
+                worst = rel;
+                worst_got = value;
+                worst_expected = acc;
+                worst_row = r;
+                worst_column = o;
+            }
         }
     }
     const double tolerance = output_bf16 ? 1.0e-2 : 1.0e-3;
-    std::printf("rows=%u out=%u k=%u dtype=%s max_rel=%.6g\n", rows, out_features, k,
-                output_bf16 ? "bf16" : "f32", worst);
+    std::printf("rows=%u out=%u k=%u dtype=%s max_rel=%.9g row=%u col=%u got=%.9g expected=%.9g\n",
+                rows, out_features, k, output_bf16 ? "bf16" : "f32", worst,
+                worst_row, worst_column, worst_got, worst_expected);
     check(worst <= tolerance, "hipBLASLt bf16 gemm matches the CPU reference");
 }
 

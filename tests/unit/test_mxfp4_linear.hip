@@ -467,8 +467,14 @@ int main() {
             for (uint32_t o = 0; o < n_out; ++o) {
                 const std::size_t i = static_cast<std::size_t>(m) * kRows + o;
                 ++total;
-                if (got[i].data == shelf::f32_to_bf16_rne(static_cast<float>(want[i])))
+                const auto expected_bits = shelf::f32_to_bf16_rne(static_cast<float>(want[i]));
+                if (got[i].data == expected_bits) {
                     ++exact;
+                } else if (total - exact <= 4u) {
+                    std::fprintf(stderr, "mxfp4 %s row=%u col=%u got=0x%04x expected=0x%04x oracle=%.12g\n",
+                                 tag, m, o, static_cast<unsigned>(got[i].data),
+                                 static_cast<unsigned>(expected_bits), want[i]);
+                }
                 const double a = want[i];
                 const double b = bf16_to_f32(got[i]);
                 l2_want += a * a;

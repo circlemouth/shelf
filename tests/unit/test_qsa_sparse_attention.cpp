@@ -496,25 +496,54 @@ void run(std::uint32_t q_heads) {
         const std::uint32_t slots[] = {0u, 0u, 0u};
         auto partial = args;
         partial.rows = 3u;
-        auto values = v_pool;
         const size_t base = (kLayers - 1u) * elems_per_layer;
-        values[base + elems_per_token].data = 0x7fc0u;
-        values[base + elems_per_token + 1u].data = 0x7f80u;
-        check(hipMemcpyAsync(d_positions, positions, sizeof(positions), hipMemcpyHostToDevice, stream) == hipSuccess &&
-              hipMemcpyAsync(d_slots, slots, sizeof(slots), hipMemcpyHostToDevice, stream) == hipSuccess &&
-              hipMemcpyAsync(d_v, values.data(), values.size() * sizeof(shelf::bf16_t),
-                             hipMemcpyHostToDevice, stream) == hipSuccess, "stage nonfinite V");
-        check(shelf::kernel::launch_qsa_sparse_prefill_wmma_bf16(
-                  partial, d_k, d_v, stream, q_heads / kKvHeads) == hipSuccess &&
-              hipMemcpyAsync(got.data(), d_out, got.size() * sizeof(float),
-                             hipMemcpyDeviceToHost, stream) == hipSuccess &&
-              hipStreamSynchronize(stream) == hipSuccess, "read masked nonfinite V");
+        const size_t future = base + elems_per_token;
         const size_t stride = q_heads * kHeadDim;
-        check(got[0] == bf16_to_float(v_pool[base].data) &&
-              got[1] == bf16_to_float(v_pool[base + 1u].data), "future nonfinite V is invisible");
-        check(std::isnan(got[stride]) && std::isinf(got[stride + 1u]), "visible nonfinite V is preserved");
-        check(std::all_of(got.begin() + 2u * stride, got.begin() + 3u * stride,
-                          [](float x) { return x == 0.0f; }), "empty row stays zero");
+        check(hipMemcpyAsync(d_positions, positions, sizeof(positions), hipMemcpyHostToDevice, stream) == hipSuccess &&
+              hipMemcpyAsync(d_slots, slots, sizeof(slots), hipMemcpyHostToDevice, stream) == hipSuccess,
+              "stage nonfinite V row metadata");
+        auto values = v_pool;
+        auto read = [&](const auto& variant, shelf::kernel::QsaSparseDenseBlocks dense,
+                        std::vector<float>& result, std::uint16_t a, std::uint16_t b) {
+            values[future].data = a;
+            values[future + 1u].data = b;
+            const bool queued = hipMemcpyAsync(d_v, values.data(), values.size() * sizeof(shelf::bf16_t),
+                                  hipMemcpyHostToDevice, stream) == hipSuccess &&
+                   hipMemsetAsync(d_out, 0xff, result.size() * sizeof(float), stream) == hipSuccess &&
+                   shelf::kernel::launch_qsa_sparse_prefill_wmma_bf16(
+                       variant, d_k, d_v, stream, q_heads / kKvHeads, dense) == hipSuccess &&
+                   hipMemcpyAsync(result.data(), d_out, result.size() * sizeof(float),
+                                  hipMemcpyDeviceToHost, stream) == hipSuccess;
+            const bool synchronized = hipStreamSynchronize(stream) == hipSuccess;
+            return queued && synchronized;
+        };
+        const auto verify_nonfinite = [&](const auto& variant, shelf::kernel::QsaSparseDenseBlocks dense,
+                                          const char* path) {
+            std::vector<float> first(3u * stride), swapped(3u * stride);
+            const bool ran = read(variant, dense, first, 0x7fc0u, 0x7f80u) &&
+                             read(variant, dense, swapped, 0xff80u, 0x7fc0u);
+            check(ran, "read masked and visible nonfinite V");
+            if (!ran) return;
+            std::fprintf(stderr, "nonfinite V: %s q_per_kv=%u\n", path, q_heads / kKvHeads);
+            const auto row0_end = first.begin() + stride;
+            check(std::all_of(first.begin(), row0_end, [](float x) { return std::isfinite(x); }) &&
+                  std::memcmp(first.data(), swapped.data(), stride * sizeof(float)) == 0,
+                  "masked row is bit-identical for both nonfinite future V inputs");
+            check(std::isnan(first[stride]) && first[stride + 1u] == INFINITY &&
+                  swapped[stride] == -INFINITY && std::isnan(swapped[stride + 1u]),
+                  "visible nonfinite V is preserved with the correct position and sign");
+            check(std::all_of(first.begin() + 2u * stride, first.end(), [](float x) { return x == 0.0f; }) &&
+                  std::all_of(swapped.begin() + 2u * stride, swapped.end(), [](float x) { return x == 0.0f; }),
+                  "empty row stays zero");
+            const float expected0 = bf16_to_float(v_pool[base].data);
+            const float expected1 = bf16_to_float(v_pool[base + 1u].data);
+            const bool exact = first[0] == expected0 && first[1] == expected1;
+            if (!exact)
+                std::fprintf(stderr, "single-key FP32 result: got %.9g %.9g; expected %.9g %.9g\n",
+                             first[0], first[1], expected0, expected1);
+            check(exact, "single-key result equals V exactly in FP32");
+        };
+        verify_nonfinite(partial, {}, "bitmask");
         constexpr std::uint32_t kDenseStride = 36u;
         std::vector<std::int32_t> h_dense_blocks;
         std::vector<std::uint32_t> h_dense_counts;
@@ -524,31 +553,17 @@ void run(std::uint32_t q_heads) {
         std::uint32_t* d_dense_counts = nullptr;
         auto partial_dense = partial;
         partial_dense.block_mask = nullptr;
-        check(hipMalloc(&d_dense_blocks, h_dense_blocks.size() * sizeof(std::int32_t)) == hipSuccess &&
-              hipMalloc(&d_dense_counts, h_dense_counts.size() * sizeof(std::uint32_t)) == hipSuccess &&
-              hipMemcpyAsync(d_dense_blocks, h_dense_blocks.data(),
-                             h_dense_blocks.size() * sizeof(std::int32_t),
-                             hipMemcpyHostToDevice, stream) == hipSuccess &&
-              hipMemcpyAsync(d_dense_counts, h_dense_counts.data(),
-                             h_dense_counts.size() * sizeof(std::uint32_t),
-                             hipMemcpyHostToDevice, stream) == hipSuccess &&
-              hipMemsetAsync(d_out, 0, got.size() * sizeof(float), stream) == hipSuccess &&
-              shelf::kernel::launch_qsa_sparse_prefill_wmma_bf16(
-                  partial_dense, d_k, d_v, stream, q_heads / kKvHeads,
-                  shelf::kernel::QsaSparseDenseBlocks{d_dense_blocks, d_dense_counts, kDenseStride}) ==
-                  hipSuccess &&
-              hipMemcpyAsync(got.data(), d_out, got.size() * sizeof(float),
-                             hipMemcpyDeviceToHost, stream) == hipSuccess &&
-              hipStreamSynchronize(stream) == hipSuccess,
-              "read masked nonfinite V dense-only");
-        check(got[0] == bf16_to_float(v_pool[base].data) &&
-              got[1] == bf16_to_float(v_pool[base + 1u].data),
-              "future nonfinite V is invisible in dense-only mode");
-        check(std::isnan(got[stride]) && std::isinf(got[stride + 1u]),
-              "visible nonfinite V is preserved in dense-only mode");
-        check(std::all_of(got.begin() + 2u * stride, got.begin() + 3u * stride,
-                          [](float x) { return x == 0.0f; }),
-              "empty row stays zero in dense-only mode");
+        const bool staged = hipMalloc(&d_dense_blocks, h_dense_blocks.size() * sizeof(std::int32_t)) == hipSuccess &&
+                            hipMalloc(&d_dense_counts, h_dense_counts.size() * sizeof(std::uint32_t)) == hipSuccess &&
+                            hipMemcpyAsync(d_dense_blocks, h_dense_blocks.data(),
+                                           h_dense_blocks.size() * sizeof(std::int32_t),
+                                           hipMemcpyHostToDevice, stream) == hipSuccess &&
+                            hipMemcpyAsync(d_dense_counts, h_dense_counts.data(),
+                                           h_dense_counts.size() * sizeof(std::uint32_t),
+                                           hipMemcpyHostToDevice, stream) == hipSuccess;
+        check(staged, "stage dense-only nonfinite V block list");
+        if (staged)
+            verify_nonfinite(partial_dense, {d_dense_blocks, d_dense_counts, kDenseStride}, "dense-only");
         shelf::gpu::discard_cleanup_result(hipFree(d_dense_blocks));
         shelf::gpu::discard_cleanup_result(hipFree(d_dense_counts));
         check(hipMemcpyAsync(d_positions, kPositions, sizeof(kPositions), hipMemcpyHostToDevice, stream) == hipSuccess &&

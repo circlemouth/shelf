@@ -96,6 +96,12 @@ endfunction()
 # ---------------------------------------------------------------------------
 
 shelf_add_test(NAME test_auto_arena_budget SOURCE unit/test_auto_arena_budget.cpp LABELS "cpu;required" LIBRARIES shelf_gpu)
+if(SHELF_STRIX_HALO)
+    add_test(NAME test_strix_isolated_toolchain
+        COMMAND python3 "${_SHELF_TESTS_ROOT}/support/strix_toolchain.py"
+            "${CMAKE_BINARY_DIR}" "${SHELF_ROCM_ROOT}" "${SHELF_LIBCXX_LLVM_ROOT}")
+    set_tests_properties(test_strix_isolated_toolchain PROPERTIES LABELS "cpu;required" TIMEOUT 60)
+endif()
 shelf_add_test(NAME test_wave32_layout SOURCE unit/test_wave32_layout.cpp LABELS "cpu;required" LIBRARIES shelf_quant_reference)
 shelf_add_test(NAME test_wave32_matrix SOURCE unit/test_wave32_matrix.hip LABELS "gpu1;required" TIMEOUT 60 GPU_COUNT 1 GPU_COST_GB 1 LIBRARIES shelf_gpu shelf_quant_reference)
 shelf_add_test(NAME test_arena_budget SOURCE unit/test_arena_budget.cpp LABELS "cpu;required")
@@ -598,7 +604,15 @@ add_dependencies(test_hipblaslt_abi test_hipblaslt_abi_fixture)
 target_compile_definitions(test_hipblaslt_abi PRIVATE SHELF_TEST_ABI_FIXTURE="${_shelf_abi_fixture}")
 if(EXISTS "${SHELF_ROCM_ROOT}/lib/libtensilelite-host.so.1")
     add_test(NAME test_hipblaslt_abi_preload COMMAND test_hipblaslt_abi reject)
-    set_tests_properties(test_hipblaslt_abi_preload PROPERTIES LABELS "cpu;required" ENVIRONMENT "LD_PRELOAD=${SHELF_LIBCXX_LLVM_ROOT}/lib/libc++abi.so")
+    set_tests_properties(test_hipblaslt_abi_preload PROPERTIES LABELS "cpu;required")
+    if(SHELF_STRIX_HALO)
+        set_tests_properties(test_hipblaslt_abi_preload PROPERTIES
+            ENVIRONMENT "LD_PRELOAD=libc++abi.so.1"
+            ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=unset:")
+    else()
+        set_tests_properties(test_hipblaslt_abi_preload PROPERTIES
+            ENVIRONMENT "LD_PRELOAD=${SHELF_LIBCXX_LLVM_ROOT}/lib/libc++abi.so")
+    endif()
 endif()
 shelf_add_test(NAME test_activation_quantize_fp8_finegrained SOURCE kernels/optimized/test_activation_quantize_fp8_finegrained.hip LABELS "gpu1;required" TIMEOUT 120 GPU_COUNT 1 GPU_COST_GB 2 LIBRARIES shelf_kernels_correctness shelf_qwen35_kernels_optimized shelf_gpu)
 shelf_add_test(NAME test_fp8_activation_producer SOURCE kernels/optimized/test_fp8_activation_producer.hip LABELS "gpu1;required" TIMEOUT 120 GPU_COUNT 1 GPU_COST_GB 2 LIBRARIES shelf_inference_execution shelf_kernels_optimized shelf_runtime shelf_gpu)

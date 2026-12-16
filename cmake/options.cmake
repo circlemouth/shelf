@@ -148,6 +148,15 @@ if("gfx1151" IN_LIST CMAKE_HIP_ARCHITECTURES)
         message(FATAL_ERROR "GPU_BUILD_TARGETS は gfx1151 に合わせてください。別のビルドディレクトリを推奨します。")
     endif()
     set(GPU_TARGETS gfx1151)
+    if(NOT EXISTS "${SHELF_ROCM_ROOT}/include/hip/hip_runtime.h")
+        message(FATAL_ERROR "選択した ROCm SDK に HIP ヘッダーがありません: ${SHELF_ROCM_ROOT}")
+    endif()
+    add_compile_options(
+        "SHELL:-isystem \"${SHELF_ROCM_ROOT}/include\""
+        "$<$<COMPILE_LANGUAGE:HIP>:--rocm-path=${SHELF_ROCM_ROOT}>"
+    )
+    list(PREPEND CMAKE_BUILD_RPATH "${SHELF_LIBCXX_LLVM_ROOT}/lib" "${SHELF_ROCM_ROOT}/lib")
+    list(REMOVE_DUPLICATES CMAKE_BUILD_RPATH)
     add_compile_definitions(SHELF_STRIX_HALO=1)
     message(STATUS "Strix Halo: wave32 WMMA, FP8 via FP16, GPU-MCU disabled")
 else()
@@ -170,6 +179,10 @@ list(PREPEND CMAKE_PREFIX_PATH "${SHELF_ROCM_ROOT}")
 
 function(shelf_set_rocm_rpath target)
     if(TARGET "${target}" AND NOT "${SHELF_ROCM_ROOT}" STREQUAL "")
+        if(SHELF_STRIX_HALO)
+            set_property(TARGET "${target}" APPEND PROPERTY INSTALL_RPATH "${SHELF_ROCM_ROOT}/lib")
+            return()
+        endif()
         set_target_properties(
             "${target}"
             PROPERTIES
@@ -210,7 +223,23 @@ add_compile_definitions(
     "$<$<AND:$<COMPILE_LANGUAGE:HIP>,$<CONFIG:MinSizeRel>>:NDEBUG>"
 )
 
-find_package(hip REQUIRED CONFIG)
+function(shelf_require_sdk_hip_config)
+    if(hip_DIR)
+        cmake_path(IS_PREFIX SHELF_ROCM_ROOT "${hip_DIR}" NORMALIZE _shelf_hip_from_sdk)
+        if(NOT _shelf_hip_from_sdk)
+            message(FATAL_ERROR
+                "hip_DIR が指定した ROCm SDK の外を指しています。新しいビルドディレクトリを使ってください: ${hip_DIR}")
+        endif()
+    endif()
+endfunction()
+
+if(SHELF_STRIX_HALO)
+    shelf_require_sdk_hip_config()
+    find_package(hip REQUIRED CONFIG PATHS "${SHELF_ROCM_ROOT}" NO_DEFAULT_PATH)
+    shelf_require_sdk_hip_config()
+else()
+    find_package(hip REQUIRED CONFIG)
+endif()
 
 # Applies the selected GPU architectures to a HIP target. CMake
 # already adds CMAKE_HIP_ARCHITECTURES to every HIP translation unit;
